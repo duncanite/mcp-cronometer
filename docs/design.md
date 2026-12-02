@@ -48,6 +48,15 @@ that is not the application, with no notice.
 | `DELETE /api/v3/user/<id>/diary-entries` takes `diaryEntries`, the entries whole, an entry's `meta` as that object's text; it answers 204. It has answered 204 and removed nothing, for an entry not in the shape it expects. | `client.py` 1940-1993, 3115-3130 |
 | `get_nutrition_scores` takes `servingIds`, `startDay` and `endDay` "1900-1-1", `supplements` "true"; its answer has `scores`, and the one titled "All Targets" has a component for every nutrient the account tracks: `nutrientId`, `amount`. | `client.py` 2074-2116, 2162-2191 |
 
+## What is built
+
+- `cronometer`: the client. One `Client` an account, its session in memory
+  alone, nothing read from the environment and nothing written to disk.
+- `cronometer/cronometertest`: the API for tests, over the rules above.
+- `internal/tools`: the MCP tools, added to a server for one `Client`.
+- `cmd/mcp-cronometer`: the server over standard input and output, for an
+  application that starts it for one user.
+
 ## Decisions
 
 - **The session is never stored.** A program logs in at its first call, and
@@ -72,3 +81,17 @@ that is not the application, with no notice.
 - **The application's identity is sent as the application sends it**, in one
   place (`cronometer/cronometer.go`). Which of it the API requires is not
   known.
+- **TLS is go-xhttp's `Classical` level**, the strictest the host accepts.
+
+## Toward a service
+
+A service for several users, reached by Claude's mobile and web applications,
+is a second command in this module, with nothing to undo in the first:
+
+- a `Client` holds one account and no state of the process, so a service
+  holds one a user;
+- `tools.Add` adds the tools to an MCP server for one `Client`, and the MCP
+  SDK's HTTP handler asks the program for the server of each session, so a
+  service gives each user's session a server on that user's `Client`;
+- what a service adds is its own: signing users in, keeping what it needs of
+  each between runs, and a listener Claude's servers can reach.
