@@ -258,7 +258,6 @@ func (c *Client) read(ctx context.Context, day Day) (*diaryAnswer, error) {
 
 	var answer diaryAnswer
 
-	//nolint:goconst // a field of the wire, not a value of the program
 	err := c.call(ctx, "/api/v2/get_diary", firstRevision, map[string]any{"day": day.wire()}, &answer)
 	if err != nil {
 		return nil, err

@@ -7,9 +7,12 @@ package cronometertest
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -47,6 +50,9 @@ const (
 const (
 	maxBody       = 1 << 20
 	resultOK      = "SUCCESS"
+	resultFailure = "FAILURE"
+	// newNote is the id a form gives a note that is not yet one.
+	newNote       = "0"
 	groupShift    = 16
 	percent       = 100
 	recipe        = "Recipe"
@@ -66,6 +72,8 @@ type Request struct {
 	Header http.Header
 	// Body is the body as sent.
 	Body []byte
+	// Form is the fields of a body that is a form, in the order sent.
+	Form [][2]string
 }
 
 // Measure is one measure of a Food.
@@ -111,6 +119,9 @@ type API struct {
 	// EditAnswers, when it is not empty, is the id the route that changes a
 	// serving answers with, in place of the serving's.
 	EditAnswers string
+	// NoteAnswers, when it is not empty, is the id the route that changes a
+	// note answers with, in place of the note's.
+	NoteAnswers string
 
 	token string
 	// forgetAt is the method whose next request the session is forgotten
@@ -326,6 +337,12 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.Method == http.MethodPost && r.URL.Path == "/photoupload" {
+		a.upload(w, r, raw)
+
+		return
+	}
+
 	body := map[string]any{}
 
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -378,6 +395,100 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	answer(w, route(body))
+}
+
+// upload is the route a note is written through: a form, the session in
+// its sessionKey field, a new note under the id 0. It says a session it
+// does not know as the other routes do, but for the word of its result.
+func (a *API) upload(w http.ResponseWriter, r *http.Request, raw []byte) {
+	fields, isForm := a.form(r, raw)
+
+	switch {
+	case !isForm:
+		w.WriteHeader(http.StatusBadRequest)
+	case a.token == "" || fields["sessionKey"] != a.token:
+		answer(w, map[string]any{"result": resultFailure, "error": "Token Authorization failed"})
+	case fields["action"] != "diaryImage" || fields["noteText"] == "":
+		answer(w, map[string]any{"result": resultFailure, "error": "Upload failed"})
+	default:
+		note := a.note(fields)
+
+		switch {
+		case note == nil:
+			answer(w, map[string]any{"result": resultFailure, "error": "No such note"})
+		case a.NoteAnswers != "" && fields["noteId"] != newNote:
+			answer(w, map[string]any{"noteId": json.Number(a.NoteAnswers)})
+		default:
+			answer(w, note)
+		}
+	}
+}
+
+// form is the fields of a request that is a form, which it records in the
+// order they were sent.
+func (a *API) form(r *http.Request, raw []byte) (map[string]string, bool) {
+	_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		return nil, false
+	}
+
+	fields := map[string]string{}
+	sent := &a.requests[len(a.requests)-1]
+	parts := multipart.NewReader(bytes.NewReader(raw), params["boundary"])
+
+	for {
+		part, partErr := parts.NextPart()
+		if partErr != nil {
+			return fields, errors.Is(partErr, io.EOF)
+		}
+
+		value, _ := io.ReadAll(io.LimitReader(part, maxBody))
+		fields[part.FormName()] = string(value)
+		sent.Form = append(sent.Form, [2]string{part.FormName(), string(value)})
+	}
+}
+
+// note is the note a form writes, as the diary keeps it: a new one, or the
+// one of that id on that day with the form's text. Nil when the day has no
+// such note. A note keeps the time and the offset its form has, and no
+// other.
+func (a *API) note(fields map[string]string) map[string]any {
+	// A new note's day is written as a request writes one; a changed
+	// note's as the diary gave it.
+	day := asked(fields["day"])
+
+	var note map[string]any
+
+	if fields["noteId"] == newNote {
+		note = map[string]any{"type": kindNote, "meta": map[string]any{}}
+		a.put(day, note)
+	}
+
+	for _, logged := range a.days[day] {
+		if logged["type"] == kindNote && text(logged["noteId"]) == fields["noteId"] {
+			note = logged
+		}
+	}
+
+	if note == nil {
+		return nil
+	}
+
+	note["text"] = fields["noteText"]
+	note["order"], _ = strconv.ParseInt(fields["order"], 10, 64)
+
+	delete(note, "time")
+	delete(note, "offset")
+
+	if fields["time"] != "" {
+		note["time"] = fields["time"]
+	}
+
+	if offset, err := strconv.Atoi(fields["offset"]); err == nil {
+		note["offset"] = offset
+	}
+
+	return note
 }
 
 func answer(w http.ResponseWriter, body map[string]any) {

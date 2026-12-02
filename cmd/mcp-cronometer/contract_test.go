@@ -237,7 +237,7 @@ func TestServes(t *testing.T) {
 		want[tool.Name] = tool.Description
 	}
 
-	if fmt.Sprint(got) != fmt.Sprint(want) || len(got) != 7 {
+	if fmt.Sprint(got) != fmt.Sprint(want) || len(got) == 0 {
 		t.Fatalf("the command serves %v, and the manifest lists %v", got, want)
 	}
 

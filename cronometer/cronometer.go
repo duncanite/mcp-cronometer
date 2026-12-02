@@ -18,6 +18,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 	"sync"
@@ -37,7 +38,10 @@ const (
 	// secondFactor is what the login route says of an account that has
 	// two-factor authentication on.
 	secondFactor = "TOTP_CODE_REQUIRED"
-	resultFail   = "FAIL"
+	// What an answer that is no success says it is; the route a note is
+	// written through has said either.
+	resultFail    = "FAIL"
+	resultFailure = "FAILURE"
 	// The revisions of the routes, as the application calls them.
 	loginRevision = 2
 	firstRevision = 1
@@ -399,9 +403,10 @@ func (c *Client) destroy(ctx context.Context, route string, body any) error {
 	return send()
 }
 
-// exchange sends one request and decodes the answer when into is not nil.
-// The first protocol's bodies are JSON that the application labels as
-// text; the second's, which carries headers of its own, are labelled JSON.
+// exchange sends one request whose body is JSON and decodes the answer
+// when into is not nil. The first protocol's bodies are JSON that the
+// application labels as text; the second's, which carries headers of its
+// own, are labelled JSON.
 func (c *Client) exchange(
 	ctx context.Context,
 	method, route string,
@@ -413,18 +418,25 @@ func (c *Client) exchange(
 		return fmt.Errorf("%w: the body for %s: %w", ErrArgument, route, err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, c.base+route, bytes.NewReader(raw))
+	labelled := http.Header{"Content-Type": {"text/plain; charset=utf-8"}}
+
+	if header != nil {
+		maps.Copy(labelled, header)
+		labelled.Set("Content-Type", "application/json; charset=utf-8")
+	}
+
+	return c.send(ctx, method, route, labelled, raw, into)
+}
+
+// send sends one request and decodes the answer when into is not nil.
+func (c *Client) send(ctx context.Context, method, route string, header http.Header, body []byte, into any) error {
+	req, err := http.NewRequestWithContext(ctx, method, c.base+route, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("%w: %s %s: %w", ErrArgument, method, route, err)
 	}
 
+	maps.Copy(req.Header, header)
 	req.Header.Set("User-Agent", appAgent)
-	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
-
-	if header != nil {
-		maps.Copy(req.Header, header)
-		req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -433,7 +445,7 @@ func (c *Client) exchange(
 
 	defer func() { _ = resp.Body.Close() }()
 
-	raw, err = io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return fmt.Errorf("%s %s: reading the answer: %w", method, route, err)
 	}
@@ -443,6 +455,56 @@ func (c *Client) exchange(
 	}
 
 	return read(method+" "+route, resp.StatusCode, raw, into)
+}
+
+// upload sends one request of the route the application writes a note
+// through, the one it uploads a diary's photos to: a form, with what the
+// form is for and the session among its fields. A session Cronometer no
+// longer knows is asked for again, once.
+func (c *Client) upload(ctx context.Context, fields func(current session) ([][2]string, error), into any) error {
+	const route = "/photoupload"
+
+	current, fresh, err := c.session(ctx, "")
+	if err != nil {
+		return err
+	}
+
+	post := func() error {
+		given, fieldsErr := fields(current)
+		if fieldsErr != nil {
+			return fieldsErr
+		}
+
+		var body bytes.Buffer
+
+		form := multipart.NewWriter(&body)
+
+		for _, one := range append([][2]string{{"action", "diaryImage"}, {"sessionKey", current.token}}, given...) {
+			if writeErr := form.WriteField(one[0], one[1]); writeErr != nil {
+				return fmt.Errorf("%w: the form for %s: %w", ErrArgument, route, writeErr)
+			}
+		}
+
+		if closeErr := form.Close(); closeErr != nil {
+			return fmt.Errorf("%w: the form for %s: %w", ErrArgument, route, closeErr)
+		}
+
+		return c.send(ctx, http.MethodPost, route,
+			http.Header{"Content-Type": {form.FormDataContentType()}}, body.Bytes(), into)
+	}
+
+	err = post()
+
+	var refused *refusedError
+	if fresh || !errors.As(err, &refused) || !refused.stale {
+		return err
+	}
+
+	if current, _, err = c.session(ctx, current.token); err != nil {
+		return err
+	}
+
+	return post()
 }
 
 // read is an answer's verdict, and its content in into when it is a
@@ -468,7 +530,7 @@ func read(what string, status int, raw []byte, into any) error {
 			said:   fmt.Sprintf("%s: HTTP %d %s", what, status, said.Error),
 			status: status,
 		}
-	case said.Result == resultFail:
+	case said.Result == resultFail || said.Result == resultFailure:
 		return &refusedError{
 			class:  ErrRefused,
 			said:   what + ": " + said.Error,

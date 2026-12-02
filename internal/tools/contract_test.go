@@ -1,9 +1,9 @@
 package tools_test
 
-// The contract: seven tools on a server, for one account.
+// The contract: the tools on a server, for one account.
 //
-//   - diary, nutrition, search_foods and food change nothing and say so;
-//     remove_entries and update_entry say they may destroy.
+//   - A tool that changes nothing says so, and one that may destroy what
+//     the account holds says that.
 //   - A tool given no date answers for today in the account's time zone,
 //     and says which day that is.
 //   - A diary group is named, by one of the names the account shows,
@@ -120,7 +120,7 @@ func item(t *testing.T, answered map[string]any, list string, index int) map[str
 	return object
 }
 
-// TestTools: the seven tools, and what each says of itself.
+// TestTools: the tools, and what each says of itself.
 func TestTools(t *testing.T) {
 	t.Parallel()
 
@@ -147,6 +147,7 @@ func TestTools(t *testing.T) {
 		"search_foods": "reads=true destroys=false", "food": "reads=true destroys=false",
 		"add_entry": "reads=false destroys=false", "update_entry": "reads=false destroys=true",
 		"remove_entries": "reads=false destroys=true",
+		"add_note":       "reads=false destroys=false", "update_note": "reads=false destroys=true",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("tools: %v, want %v", got, want)
@@ -285,6 +286,47 @@ func TestEntryKinds(t *testing.T) {
 	}
 }
 
+// TestNotes: add_note writes a note in the group named and answers with
+// the id diary lists it under, which update_note and remove_entries take.
+func TestNotes(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+
+	written, refusal := call(t, session, "add_note", map[string]any{
+		"text": "ate late", "group": "dinner", "date": march7, "time": "21:40",
+	})
+	if refusal != "" || written["date"] != march7 || written["group"] != "Dinner" {
+		t.Fatalf("add_note: %v %s", written, refusal)
+	}
+
+	logged := api.Entries(march7Wire)
+	if len(logged) != 1 || logged[0]["text"] != "ate late" || logged[0]["time"] != "21:40:00" ||
+		logged[0]["order"] != int64(196609) || written["entryId"] != fmt.Sprintf("note:%v", logged[0]["noteId"]) {
+		t.Fatalf("the note: %v, answered %v", logged, written)
+	}
+
+	day, _ := call(t, session, "diary", map[string]any{"date": march7})
+	if line := item(t, day, "entries", 0); line["entryId"] != written["entryId"] || line["text"] != "ate late" {
+		t.Fatalf("diary: %v", line)
+	}
+
+	changed, refusal := call(t, session, "update_note", map[string]any{
+		"entryId": written["entryId"], "text": "ate very late", "date": march7,
+	})
+	if logged = api.Entries(march7Wire); refusal != "" || changed["date"] != march7 || len(logged) != 1 ||
+		logged[0]["text"] != "ate very late" || logged[0]["time"] != "21:40:00" {
+		t.Fatalf("update_note: %v %s, the note %v", changed, refusal, logged)
+	}
+
+	_, refusal = call(t, session, "remove_entries", map[string]any{
+		"entryIds": []any{written["entryId"]}, "date": march7,
+	})
+	if refusal != "" || len(api.Entries(march7Wire)) != 0 {
+		t.Fatalf("remove_entries: %s, left %v", refusal, api.Entries(march7Wire))
+	}
+}
+
 // TestToday: a tool given no date answers for today in the account's time
 // zone, which is not the machine's, and logs at the time it is there.
 func TestToday(t *testing.T) {
@@ -374,6 +416,8 @@ func TestLogs(t *testing.T) {
 		"foodId": cronometertest.OatsID, "measureId": cronometertest.OatsGramID, "grams": 40, "order": 1<<16 | 1,
 	})
 
+	noted := api.Log(march7Wire, map[string]any{"type": "Note", "text": "felt faint", "order": 1<<16 | 2})
+
 	calls := []struct {
 		tool      string
 		arguments map[string]any
@@ -409,6 +453,12 @@ func TestLogs(t *testing.T) {
 		{"update_entry", map[string]any{"entryId": "12", "date": march7, "amount": 55}, "argument"},
 		{"remove_entries", map[string]any{"entryIds": []any{logged}, "date": march7}, "ok"},
 		{"remove_entries", map[string]any{"entryIds": []any{"12"}, "date": march7}, "argument"},
+		{"add_note", map[string]any{
+			"text": "felt queasy", "group": "Elevenses", "date": march7, "time": "11:00",
+		}, "ok"},
+		{"add_note", map[string]any{"text": "felt queasy", "group": "Supper", "date": march7}, "argument"},
+		{"update_note", map[string]any{"entryId": "note:" + noted, "text": "felt bilious", "date": march7}, "ok"},
+		{"update_note", map[string]any{"entryId": "note:12", "text": "felt bilious", "date": march7}, "argument"},
 	}
 
 	called := map[string]bool{}
@@ -460,6 +510,7 @@ func TestLogs(t *testing.T) {
 		for _, word := range []string{
 			"Elevenses", "Supper", "Dinner", "oats", "Rolled", "stew", "Lentil", march7, "2026-02-30",
 			logged, cronometertest.Email, cronometertest.Password, "session-", "1001", "11:00",
+			noted, "queasy", "bilious", "faint",
 		} {
 			if text := strings.ToLower(fmt.Sprint(record)); strings.Contains(text, strings.ToLower(word)) {
 				t.Errorf("call %d, %s: the record %v has %q", i, calls[i].tool, record, word)
@@ -498,6 +549,10 @@ func TestRefusals(t *testing.T) {
 		"an entry that is none":     {"remove_entries", map[string]any{"entryIds": []any{"12"}, "date": march7}, `no serving "12"`},
 		"a note that is none":       {"remove_entries", map[string]any{"entryIds": []any{"note:12"}, "date": march7}, `no note "12"`},
 		"an entry of no kind":       {"remove_entries", map[string]any{"entryIds": []any{"photo:12"}, "date": march7}, "is no entry id"},
+		"a note in no group":        {"add_note", map[string]any{"text": "x", "group": "Elevenses", "date": march7, "time": "07:00"}, `no diary group "Elevenses"`},
+		"a note with no text":       {"add_note", map[string]any{"text": " ", "group": "Dinner", "date": march7, "time": "07:00"}, "a note with no text"},
+		"a food to update_note":     {"update_note", map[string]any{"entryId": "12", "text": "x", "date": march7}, "is no note"},
+		"a note that is not there":  {"update_note", map[string]any{"entryId": "note:12", "text": "x", "date": march7}, `no note "12"`},
 		"a note to update_entry":    {"update_entry", map[string]any{"entryId": "note:12", "amount": 2, "date": march7}, "is no food entry"},
 		"a food that is none":       {"food", map[string]any{"foodId": 9}, "no food 9"},
 		"an empty query":            {"search_foods", map[string]any{"query": ""}, "empty query"},

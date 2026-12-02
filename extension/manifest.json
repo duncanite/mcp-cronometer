@@ -53,6 +53,14 @@
       "description": "Change a food entry's amount or measure, or move it to another diary group."
     },
     {
+      "name": "add_note",
+      "description": "Write a note in a day of the diary."
+    },
+    {
+      "name": "update_note",
+      "description": "Replace the text of a note of the diary."
+    },
+    {
       "name": "remove_entries",
       "description": "Remove entries of any kind from a day of the diary: all of those named, or none."
     }

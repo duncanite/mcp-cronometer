@@ -245,7 +245,7 @@ func (c *Client) catalogue(ctx context.Context) (map[int64]Nutrient, error) {
 	// What is read of the answer is the catalogue, not that day's amounts,
 	// so the day is not cut by the account's zone, which it may not have.
 	err := c.call(ctx, "/api/v2/get_nutrients", firstRevision, map[string]any{
-		"day": dayOf(time.Now().UTC()).wire(), //nolint:goconst // a field of the wire, not a value of the program
+		"day": dayOf(time.Now().UTC()).wire(),
 	}, &answer)
 	if err != nil {
 		return nil, err

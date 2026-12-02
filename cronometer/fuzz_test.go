@@ -54,6 +54,10 @@ func FuzzAnswer(f *testing.F) {
 	f.Add(200, []byte(`{"id":1,"sessionKey":"k","timezone":"UTC","diary":[{"type":"Serving","servingId":1}]}`))
 	f.Add(200, []byte(`{"result":"FAIL","error":"Token Authorization failed"}`))
 	f.Add(200, []byte(`{"id":1,"sessionKey":"k","diary":[1,"x",null,{"servingId":"a"}],"summary":7}`))
+	f.Add(
+		200,
+		[]byte(`{"id":1,"sessionKey":"k","timezone":"UTC","noteId":1,"diary":[{"type":"Note","noteId":1,"day":7}]}`),
+	)
 	f.Add(401, []byte(``))
 	f.Add(200, []byte(`[]`))
 	f.Add(204, []byte(`{"id":"1","sessionKey":7}`))
@@ -70,18 +74,25 @@ func FuzzAnswer(f *testing.F) {
 		})
 		today, _ := cronometer.ParseDay(march7)
 
-		_, err := client.Diary(t.Context(), today)
-		if err != nil && !classed(err) {
-			t.Fatalf("HTTP %d %q: %v", status, answer, err)
-		}
+		for name, call := range map[string]func() error{
+			"Diary": func() error {
+				_, err := client.Diary(t.Context(), today)
 
-		if err = client.Remove(
-			t.Context(),
-			today,
-			cronometer.Ref{Kind: cronometer.KindServing, ID: "1"},
-		); err != nil &&
-			!classed(err) {
-			t.Fatalf("HTTP %d %q: %v", status, answer, err)
+				return err
+			},
+			"Remove": func() error {
+				return client.Remove(t.Context(), today, cronometer.Ref{Kind: cronometer.KindServing, ID: "1"})
+			},
+			"AddNote": func() error {
+				_, err := client.AddNote(t.Context(), cronometer.Note{Day: today, Text: "x"})
+
+				return err
+			},
+			"ChangeNote": func() error { return client.ChangeNote(t.Context(), today, "1", "x") },
+		} {
+			if err := call(); err != nil && !classed(err) {
+				t.Fatalf("%s, HTTP %d %q: %v", name, status, answer, err)
+			}
 		}
 	})
 }

@@ -19,9 +19,11 @@ publish that API, and nothing here was checked against Cronometer's servers:
 | `food` | A food's measures and nutrients. |
 | `add_entry` | Log an amount of a food in the diary. |
 | `update_entry` | Change a food entry's amount or measure, or move it to another diary group. |
+| `add_note` | Write a note in a day of the diary. |
+| `update_note` | Replace the text of a note of the diary. |
 | `remove_entries` | Remove entries of any kind from a day of the diary: all of those named, or none. |
 
-Exercises, notes and biometrics are listed by `diary` and removed by
+Exercises and biometrics are listed by `diary` and removed by
 `remove_entries`; no tool adds or changes one.
 
 ## Installing it in Claude Desktop

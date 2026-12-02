@@ -76,6 +76,13 @@ golangci:
           linters:
             - goconst
             - mnd
+        # The client's repeated strings are the field names of Cronometer's
+        # wire, each written where its request is built: a constant for
+        # "day" would hide the body a request sends. The client alone: the
+        # pattern is held to the start of the path, or it has the command.
+        - path: ^cronometer/[a-z]+\.go
+          linters:
+            - goconst
     settings:
       varnamelen:
         ignore-decls:

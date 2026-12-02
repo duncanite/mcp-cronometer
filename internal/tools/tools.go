@@ -149,6 +149,19 @@ type updated struct {
 	Group     *string  `json:"group,omitempty"     jsonschema:"another diary group, by name"`
 }
 
+type noted struct {
+	Text  string `json:"text"`
+	Group string `json:"group"          jsonschema:"the name of one of the account's diary groups"`
+	Date  string `json:"date,omitempty" jsonschema:"the day, YYYY-MM-DD; today in the account's time zone when left out"`
+	Time  string `json:"time,omitempty" jsonschema:"the time of the note, HH:MM; now when left out"`
+}
+
+type renoted struct {
+	EntryID string `json:"entryId"        jsonschema:"the note, by its entryId in diary"`
+	Text    string `json:"text"           jsonschema:"the note's new text, in place of the old"`
+	Date    string `json:"date,omitempty" jsonschema:"the day the note is on, YYYY-MM-DD; today when left out"`
+}
+
 type removed struct {
 	EntryIDs []string `json:"entryIds"       jsonschema:"the entries, by their entryId in diary"`
 	Date     string   `json:"date,omitempty" jsonschema:"the day the entries are on, YYYY-MM-DD; today when left out"`
@@ -200,6 +213,16 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 		Description: "Change a food entry's amount or measure, or move it to another diary group.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
 	}, observed("update_entry", handlers.update))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "add_note",
+		Description: "Write a note in a day of the diary.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
+	}, observed("add_note", handlers.note))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "update_note",
+		Description: "Replace the text of a note of the diary.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
+	}, observed("update_note", handlers.renote))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "remove_entries",
 		Description: "Remove entries of any kind from a day of the diary: all of those named, or none.",
@@ -418,31 +441,41 @@ func (a account) food(ctx context.Context, _ *mcp.CallToolRequest, input foodID)
 	return nil, out, nil
 }
 
-func (a account) add(ctx context.Context, _ *mcp.CallToolRequest, input added) (*mcp.CallToolResult, logged, error) {
+// when is the day and the time a tool was given, and for the one it was
+// not, what it is now in the account's time zone. A day and a time that are
+// both given need no now, which an account with no time zone does not have.
+func (a account) when(ctx context.Context, date, clock string) (cronometer.Day, cronometer.Clock, error) {
 	var (
-		date  cronometer.Day
-		clock cronometer.Clock
-		err   error
+		day    cronometer.Day
+		moment cronometer.Clock
+		err    error
 	)
 
-	// A day and a time that are both given need no now, which an account
-	// with no time zone does not have.
-	if input.Date == "" || input.Time == "" {
-		if date, clock, err = a.client.Now(ctx); err != nil {
-			return nil, logged{}, fmt.Errorf("now: %w", err)
+	if date == "" || clock == "" {
+		if day, moment, err = a.client.Now(ctx); err != nil {
+			return cronometer.Day{}, cronometer.Clock{}, fmt.Errorf("now: %w", err)
 		}
 	}
 
-	if input.Date != "" {
-		if date, err = cronometer.ParseDay(input.Date); err != nil {
-			return nil, logged{}, fmt.Errorf("date: %w", err)
+	if date != "" {
+		if day, err = cronometer.ParseDay(date); err != nil {
+			return cronometer.Day{}, cronometer.Clock{}, fmt.Errorf("date: %w", err)
 		}
 	}
 
-	if input.Time != "" {
-		if clock, err = cronometer.ParseClock(input.Time); err != nil {
-			return nil, logged{}, fmt.Errorf("time: %w", err)
+	if clock != "" {
+		if moment, err = cronometer.ParseClock(clock); err != nil {
+			return cronometer.Day{}, cronometer.Clock{}, fmt.Errorf("time: %w", err)
 		}
+	}
+
+	return day, moment, nil
+}
+
+func (a account) add(ctx context.Context, _ *mcp.CallToolRequest, input added) (*mcp.CallToolResult, logged, error) {
+	date, clock, err := a.when(ctx, input.Date, input.Time)
+	if err != nil {
+		return nil, logged{}, err
 	}
 
 	into, err := a.group(ctx, input.Group)
@@ -450,7 +483,7 @@ func (a account) add(ctx context.Context, _ *mcp.CallToolRequest, input added) (
 		return nil, logged{}, err
 	}
 
-	entryID, err := a.client.Add(ctx, cronometer.Serving{
+	servingID, err := a.client.Add(ctx, cronometer.Serving{
 		Day:       date,
 		Time:      clock,
 		Group:     into.Number,
@@ -462,7 +495,54 @@ func (a account) add(ctx context.Context, _ *mcp.CallToolRequest, input added) (
 		return nil, logged{}, fmt.Errorf("logging food %d on %s: %w", input.FoodID, date, err)
 	}
 
-	return nil, logged{EntryID: entryID, Date: date.String(), Group: into.Name}, nil
+	return nil, logged{EntryID: servingID, Date: date.String(), Group: into.Name}, nil
+}
+
+func (a account) note(ctx context.Context, _ *mcp.CallToolRequest, input noted) (*mcp.CallToolResult, logged, error) {
+	date, clock, err := a.when(ctx, input.Date, input.Time)
+	if err != nil {
+		return nil, logged{}, err
+	}
+
+	into, err := a.group(ctx, input.Group)
+	if err != nil {
+		return nil, logged{}, err
+	}
+
+	noteID, err := a.client.AddNote(ctx, cronometer.Note{Day: date, Time: clock, Group: into.Number, Text: input.Text})
+	if err != nil {
+		return nil, logged{}, fmt.Errorf("writing a note on %s: %w", date, err)
+	}
+
+	return nil, logged{
+		EntryID: entryID(cronometer.Ref{Kind: cronometer.KindNote, ID: noteID}), Date: date.String(), Group: into.Name,
+	}, nil
+}
+
+func (a account) renote(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input renoted,
+) (*mcp.CallToolResult, done, error) {
+	date, err := a.day(ctx, input.Date)
+	if err != nil {
+		return nil, done{}, err
+	}
+
+	named, err := ref(input.EntryID)
+	if err != nil {
+		return nil, done{}, err
+	}
+
+	if named.Kind != cronometer.KindNote {
+		return nil, done{}, fmt.Errorf("%w: entry %s is no note", cronometer.ErrArgument, input.EntryID)
+	}
+
+	if err = a.client.ChangeNote(ctx, date, named.ID, input.Text); err != nil {
+		return nil, done{}, fmt.Errorf("changing note %s of %s: %w", input.EntryID, date, err)
+	}
+
+	return nil, done{Date: date.String(), Entries: []string{input.EntryID}}, nil
 }
 
 func (a account) update(ctx context.Context, _ *mcp.CallToolRequest, input updated) (*mcp.CallToolResult, done, error) {
