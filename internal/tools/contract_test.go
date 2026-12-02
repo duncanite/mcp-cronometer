@@ -150,6 +150,8 @@ func TestTools(t *testing.T) {
 		"add_note":       "reads=false destroys=false", "update_note": "reads=false destroys=true",
 		"set_day_complete": "reads=false destroys=false", "copy_day": "reads=false destroys=false",
 		"search_activities": "reads=true destroys=false", "add_exercise": "reads=false destroys=false",
+		"biometric_metrics": "reads=true destroys=false", "biometrics": "reads=true destroys=false",
+		"add_biometric": "reads=false destroys=false",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("tools: %v, want %v", got, want)
@@ -268,7 +270,7 @@ func TestEntryKinds(t *testing.T) {
 		"map[entryId:note:77 group:Lunch kind:Note text:ate late]",
 		"map[activityId:1342 burnedKcal:123.46 entryId:exercise:77 group:Dinner kind:Exercise minutes:30 " +
 			"name:Treadmill Walking]",
-		"map[entryId:biometric:77 group:Uncategorized kind:Biometric metricId:1 unitId:2 value:0]",
+		"map[entryId:biometric:77 group:Uncategorized kind:Biometric metricId:1 name:Weight unit:lbs unitId:2 value:0]",
 	} {
 		if got := fmt.Sprint(item(t, day, "entries", index)); got != want {
 			t.Errorf("entry %d: %s, want %s", index, got, want)
@@ -431,6 +433,57 @@ func TestActivitiesListed(t *testing.T) {
 	}
 }
 
+// TestBiometrics: biometric_metrics lists what can be measured with its
+// units; add_biometric records a reading, which diary lists by its metric
+// and unit; biometrics reads a metric's days, thirty back when told no
+// first day.
+func TestBiometrics(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+
+	known, refusal := call(t, session, "biometric_metrics", map[string]any{})
+	if refusal != "" || fmt.Sprint(known) != "map[metrics:[map[metricId:1 name:Weight units:[map[name:kg unitId:1] "+
+		"map[name:lbs unitId:2]]] map[metricId:8 name:Body Fat units:[map[name:% unitId:13]]]]]" {
+		t.Fatalf("biometric_metrics: %v %s", known, refusal)
+	}
+
+	api.Log("2026-2-5", map[string]any{"type": "Biometric", "metricId": 1, "unitId": 1, "amount": 99})
+	api.Log("2026-2-6", map[string]any{"type": "Biometric", "metricId": 1, "unitId": 1, "amount": 81})
+	api.Log("2026-2-6", map[string]any{"type": "Biometric", "metricId": 1, "unitId": 1, "amount": 80})
+	api.Log(march7Wire, map[string]any{"type": "Biometric", "metricId": 8, "unitId": 13, "amount": 20})
+
+	taken, refusal := call(t, session, "add_biometric", map[string]any{
+		"metricId": cronometertest.WeightID, "unitId": cronometertest.KilogramsID, "value": 79.456, "date": march7,
+	})
+
+	logged := api.Entries(march7Wire)
+	if refusal != "" || len(logged) != 2 || taken["date"] != march7 ||
+		taken["entryId"] != fmt.Sprintf("biometric:%v", logged[1]["biometricId"]) {
+		t.Fatalf("add_biometric: %v %s, logged %v", taken, refusal, logged)
+	}
+
+	day, _ := call(t, session, "diary", map[string]any{"date": march7})
+	if got := fmt.Sprint(item(t, day, "entries", 1)); got != fmt.Sprintf("map[entryId:%s group:Uncategorized "+
+		"kind:Biometric metricId:1 name:Weight unit:kg unitId:1 value:79.46]", taken["entryId"]) {
+		t.Fatalf("diary: %s", got)
+	}
+
+	// Thirty days before the seventh of March is the fifth of February.
+	read, refusal := call(t, session, "biometrics", map[string]any{"metricId": 1, "unitId": 1, "to": march7})
+	if refusal != "" || fmt.Sprint(read) != "map[from:2026-02-05 metricId:1 readings:[map[date:2026-02-05 value:99] "+
+		"map[date:2026-02-06 value:80.5] map[date:2026-03-07 value:79.46]] to:2026-03-07 unitId:1]" {
+		t.Fatalf("biometrics: %v %s", read, refusal)
+	}
+
+	read, _ = call(t, session, "biometrics", map[string]any{
+		"metricId": 1, "unitId": 1, "from": "2026-02-06", "to": "2026-02-06",
+	})
+	if fmt.Sprint(read["readings"]) != "[map[date:2026-02-06 value:80.5]]" {
+		t.Fatalf("biometrics, of one day: %v", read)
+	}
+}
+
 // TestToday: a tool given no date answers for today in the account's time
 // zone, which is not the machine's, and logs at the time it is there.
 func TestToday(t *testing.T) {
@@ -576,6 +629,15 @@ func TestLogs(t *testing.T) {
 		{"add_exercise", map[string]any{
 			"activityId": 9, "minutes": 37, "burnedKcal": 211, "group": "Elevenses", "date": march7,
 		}, "refused"},
+		{"biometric_metrics", map[string]any{}, "ok"},
+		{"add_biometric", map[string]any{
+			"metricId": cronometertest.WeightID, "unitId": cronometertest.KilogramsID, "value": 79.456, "date": march7,
+		}, "ok"},
+		{"add_biometric", map[string]any{"metricId": 2, "unitId": 1, "value": 79.456, "date": march7}, "refused"},
+		{"biometrics", map[string]any{"metricId": cronometertest.WeightID, "unitId": 1, "to": march7}, "ok"},
+		{"biometrics", map[string]any{
+			"metricId": cronometertest.WeightID, "unitId": 1, "from": march7, "to": "2026-03-06",
+		}, "argument"},
 	}
 
 	called := map[string]bool{}
@@ -628,6 +690,7 @@ func TestLogs(t *testing.T) {
 			"Elevenses", "Supper", "Dinner", "oats", "Rolled", "stew", "Lentil", march7, "2026-02-30",
 			logged, cronometertest.Email, cronometertest.Password, "session-", "1001", "11:00",
 			noted, "queasy", "bilious", "faint", "2026-03-06", "treadmill", "1342", "211", "37", "83.5",
+			"79.4", "weight", "kg",
 		} {
 			if text := strings.ToLower(fmt.Sprint(record)); strings.Contains(text, strings.ToLower(word)) {
 				t.Errorf("call %d, %s: the record %v has %q", i, calls[i].tool, record, word)
@@ -676,6 +739,9 @@ func TestRefusals(t *testing.T) {
 		"an exercise by no weight":  {"add_exercise", map[string]any{"activityId": cronometertest.TreadmillID, "minutes": 30, "burnedKcal": 100, "group": "Dinner", "date": march7}, "has no weight"},
 		"an exercise of no time":    {"add_exercise", map[string]any{"activityId": cronometertest.TreadmillID, "minutes": 0, "burnedKcal": 100, "group": "Dinner", "date": march7}, "0 minutes"},
 		"activities for no word":    {"search_activities", map[string]any{"query": "  "}, "empty query"},
+		"a reading below nothing":   {"add_biometric", map[string]any{"metricId": 1, "unitId": 1, "value": -1, "date": march7}, "a reading of -1"},
+		"a reading of no metric":    {"add_biometric", map[string]any{"metricId": 2, "unitId": 1, "value": 1, "date": march7}, "No such metric"},
+		"readings back to front":    {"biometrics", map[string]any{"metricId": 1, "unitId": 1, "from": march7, "to": "2026-03-06"}, "is before"},
 		"a note to update_entry":    {"update_entry", map[string]any{"entryId": "note:12", "amount": 2, "date": march7}, "is no food entry"},
 		"a food that is none":       {"food", map[string]any{"foodId": 9}, "no food 9"},
 		"an empty query":            {"search_foods", map[string]any{"query": ""}, "empty query"},

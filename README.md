@@ -25,10 +25,12 @@ publish that API, and nothing here was checked against Cronometer's servers:
 | `copy_day` | Add a day's entries to another day of the diary. What that day already has stays: copying twice logs everything twice. |
 | `search_activities` | Search the activities an exercise can be logged as, by words of their name. |
 | `add_exercise` | Log an exercise in the diary, with the energy it burned. |
+| `biometric_metrics` | What an account can measure of its body, weight and body fat among them, each with its units. |
+| `biometrics` | The readings of one biometric from a day to another. |
+| `add_biometric` | Record a reading of a biometric in the diary. |
 | `remove_entries` | Remove entries of any kind from a day of the diary: all of those named, or none. |
 
-Biometrics are listed by `diary` and removed by `remove_entries`; no tool
-adds one. An exercise is logged with the energy it burned, which Cronometer
+An exercise is logged with the energy it burned, which Cronometer
 is not asked to work out, and takes the account's weight: an account that
 has none in Cronometer is refused.
 

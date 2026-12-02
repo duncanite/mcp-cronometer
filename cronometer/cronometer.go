@@ -142,6 +142,8 @@ type secrets struct {
 	nutrients map[int64]Nutrient
 	// activities is Cronometer's activities, read once.
 	activities []Activity
+	// metrics is what an account can measure, read once.
+	metrics []Metric
 }
 
 // session is what a login gives.

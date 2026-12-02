@@ -64,6 +64,10 @@ func FuzzAnswer(f *testing.F) {
 			`{"id":1,"sessionKey":"k","prefs":[{"weightInKG":80},7],"activitiesMap":{"a":{"id":"x"}},"activities":[1]}`,
 		),
 	)
+	f.Add(
+		200,
+		[]byte(`{"id":1,"sessionKey":"k","metrics":[{"id":1,"units":[7]}],"data":[{"day":"2026-02-30"},{"day":1}]}`),
+	)
 	f.Add(401, []byte(``))
 	f.Add(200, []byte(`[]`))
 	f.Add(204, []byte(`{"id":"1","sessionKey":7}`))
@@ -102,6 +106,21 @@ func FuzzAnswer(f *testing.F) {
 			},
 			"AddExercise": func() error {
 				_, err := client.AddExercise(t.Context(), cronometer.Exercise{Day: today, Minutes: 1})
+
+				return err
+			},
+			"Metrics": func() error {
+				_, err := client.Metrics(t.Context())
+
+				return err
+			},
+			"Biometrics": func() error {
+				_, err := client.Biometrics(t.Context(), 1, 1, today, today)
+
+				return err
+			},
+			"AddBiometric": func() error {
+				_, err := client.AddBiometric(t.Context(), cronometer.Biometric{Day: today})
 
 				return err
 			},

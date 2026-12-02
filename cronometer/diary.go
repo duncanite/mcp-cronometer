@@ -114,9 +114,11 @@ type Entry struct {
 	Minutes    float64
 	Burned     float64
 
-	// A biometric's: what was measured, in which unit, and the reading.
+	// A biometric's: what was measured, the reading, and the unit it is
+	// in, whose name is empty when Cronometer has no such unit.
 	MetricID int64
 	UnitID   int64
+	Unit     string
 	Value    float64
 }
 
@@ -326,6 +328,10 @@ func (c *Client) Diary(ctx context.Context, day Day) (Diary, error) {
 	}
 
 	if err = c.nameExercises(ctx, diary.Entries); err != nil {
+		return Diary{}, err
+	}
+
+	if err = c.nameBiometrics(ctx, diary.Entries); err != nil {
 		return Diary{}, err
 	}
 
@@ -701,6 +707,11 @@ func (e *entryAnswer) object() (map[string]any, error) {
 
 	return whole, nil
 }
+
+// countable is whether a reading can be recorded: nothing, or more. One
+// with no end is refused where the body is written: JSON has no such
+// number.
+func countable(value float64) bool { return value >= 0 }
 
 // positive is whether an amount can be logged.
 func positive(amount float64) bool {

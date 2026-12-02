@@ -77,6 +77,18 @@
       "description": "Log an exercise in the diary, with the energy it burned."
     },
     {
+      "name": "biometric_metrics",
+      "description": "What an account can measure of its body, weight and body fat among them, each with its units."
+    },
+    {
+      "name": "biometrics",
+      "description": "The readings of one biometric from a day to another."
+    },
+    {
+      "name": "add_biometric",
+      "description": "Record a reading of a biometric in the diary."
+    },
+    {
       "name": "remove_entries",
       "description": "Remove entries of any kind from a day of the diary: all of those named, or none."
     }

@@ -134,7 +134,7 @@ func (c *Client) AddExercise(ctx context.Context, exercise Exercise) (string, er
 		return "", fmt.Errorf("%w: no group %d", ErrArgument, exercise.Group)
 	case !positive(exercise.Minutes):
 		return "", fmt.Errorf("%w: an exercise of %v minutes", ErrArgument, exercise.Minutes)
-	case exercise.Burned != 0 && !positive(exercise.Burned):
+	case !countable(exercise.Burned):
 		return "", fmt.Errorf("%w: an exercise that burned %v kcal", ErrArgument, exercise.Burned)
 	}
 

@@ -33,6 +33,8 @@ const (
 	hundredth = 100
 	// listed is how many of what a search matched a tool lists.
 	listed = 50
+	// month is how many days back a tool reads when told no first day.
+	month = 30
 )
 
 type day struct {
@@ -52,7 +54,7 @@ type entry struct {
 	MeasureID  int64    `json:"measureId,omitempty"`
 	Measure    string   `json:"measure,omitempty"`
 	Amount     float64  `json:"amount,omitempty"`
-	Unit       string   `json:"unit,omitempty"       jsonschema:"what amount counts: g or servings"`
+	Unit       string   `json:"unit,omitempty"       jsonschema:"what amount counts, g or servings; the unit of a biometric's value"`
 	Kcal       *float64 `json:"kcal,omitempty"`
 	ProteinG   *float64 `json:"proteinG,omitempty"`
 	CarbsG     *float64 `json:"carbsG,omitempty"`
@@ -62,7 +64,7 @@ type entry struct {
 	Minutes    float64  `json:"minutes,omitempty"    jsonschema:"how long an exercise lasted"`
 	BurnedKcal float64  `json:"burnedKcal,omitempty" jsonschema:"the energy an exercise burned"`
 	MetricID   int64    `json:"metricId,omitempty"   jsonschema:"what a biometric measures"`
-	UnitID     int64    `json:"unitId,omitempty"     jsonschema:"the unit of a biometric's value"`
+	UnitID     int64    `json:"unitId,omitempty"     jsonschema:"the unit of a biometric's value, by its id"`
 	Value      *float64 `json:"value,omitempty"      jsonschema:"a biometric's reading"`
 }
 
@@ -203,6 +205,55 @@ type exercised struct {
 	Date       string  `json:"date,omitempty" jsonschema:"the day, YYYY-MM-DD; today in the account's time zone when left out"`
 }
 
+type none struct{}
+
+type metricUnit struct {
+	UnitID int64  `json:"unitId"`
+	Name   string `json:"name"`
+}
+
+type metric struct {
+	MetricID int64        `json:"metricId"`
+	Name     string       `json:"name"`
+	Units    []metricUnit `json:"units"    jsonschema:"the units a reading of it may be in"`
+}
+
+type metrics struct {
+	Metrics []metric `json:"metrics"`
+}
+
+type series struct {
+	MetricID int64  `json:"metricId"       jsonschema:"what to read, from biometric_metrics"`
+	UnitID   int64  `json:"unitId"         jsonschema:"the unit to read it in, one of the metric's"`
+	From     string `json:"from,omitempty" jsonschema:"the first day, YYYY-MM-DD; thirty days before to when left out"`
+	To       string `json:"to,omitempty"   jsonschema:"the last day, YYYY-MM-DD; today in the account's time zone when left out"`
+}
+
+type reading struct {
+	Date  string  `json:"date"`
+	Value float64 `json:"value"`
+}
+
+type readings struct {
+	MetricID int64     `json:"metricId"`
+	UnitID   int64     `json:"unitId"`
+	From     string    `json:"from"`
+	To       string    `json:"to"`
+	Readings []reading `json:"readings" jsonschema:"one a day that has any: the average, of a day that has several"`
+}
+
+type measured struct {
+	MetricID int64   `json:"metricId"       jsonschema:"what was measured, from biometric_metrics"`
+	UnitID   int64   `json:"unitId"         jsonschema:"the unit the value is in, one of the metric's"`
+	Value    float64 `json:"value"`
+	Date     string  `json:"date,omitempty" jsonschema:"the day, YYYY-MM-DD; today in the account's time zone when left out"`
+}
+
+type recorded struct {
+	EntryID string `json:"entryId"`
+	Date    string `json:"date"`
+}
+
 type removed struct {
 	EntryIDs []string `json:"entryIds"       jsonschema:"the entries, by their entryId in diary"`
 	Date     string   `json:"date,omitempty" jsonschema:"the day the entries are on, YYYY-MM-DD; today when left out"`
@@ -285,6 +336,21 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 		Description: "Log an exercise in the diary, with the energy it burned.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
 	}, observed("add_exercise", handlers.exercise))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "biometric_metrics",
+		Description: "What an account can measure of its body, weight and body fat among them, each with its units.",
+		Annotations: reads,
+	}, observed("biometric_metrics", handlers.metrics))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "biometrics",
+		Description: "The readings of one biometric from a day to another.",
+		Annotations: reads,
+	}, observed("biometrics", handlers.readings))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "add_biometric",
+		Description: "Record a reading of a biometric in the diary.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
+	}, observed("add_biometric", handlers.measure))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "remove_entries",
 		Description: "Remove entries of any kind from a day of the diary: all of those named, or none.",
@@ -423,7 +489,7 @@ func (a account) diary(ctx context.Context, _ *mcp.CallToolRequest, input day) (
 			listed.Unit = unit(line.Servings)
 		case cronometer.KindBiometric:
 			value := round(line.Value)
-			listed.Value = &value
+			listed.Value, listed.Unit = &value, line.Unit
 		}
 
 		if held := line.Macros; held != nil {
@@ -704,6 +770,83 @@ func (a account) exercise(
 	return nil, logged{
 		EntryID: entryID(cronometer.Ref{Kind: cronometer.KindExercise, ID: exerciseID}),
 		Date:    date.String(), Group: into.Name,
+	}, nil
+}
+
+func (a account) metrics(ctx context.Context, _ *mcp.CallToolRequest, _ none) (*mcp.CallToolResult, metrics, error) {
+	known, err := a.client.Metrics(ctx)
+	if err != nil {
+		return nil, metrics{}, fmt.Errorf("the metrics: %w", err)
+	}
+
+	out := metrics{Metrics: []metric{}}
+
+	for _, one := range known {
+		listed := metric{MetricID: one.ID, Name: one.Name, Units: []metricUnit{}}
+
+		for _, unit := range one.Units {
+			listed.Units = append(listed.Units, metricUnit{UnitID: unit.ID, Name: unit.Name})
+		}
+
+		out.Metrics = append(out.Metrics, listed)
+	}
+
+	return nil, out, nil
+}
+
+func (a account) readings(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input series,
+) (*mcp.CallToolResult, readings, error) {
+	until, err := a.day(ctx, input.To)
+	if err != nil {
+		return nil, readings{}, err
+	}
+
+	from := until.Add(-month)
+
+	if input.From != "" {
+		if from, err = cronometer.ParseDay(input.From); err != nil {
+			return nil, readings{}, fmt.Errorf("from: %w", err)
+		}
+	}
+
+	read, err := a.client.Biometrics(ctx, input.MetricID, input.UnitID, from, until)
+	if err != nil {
+		return nil, readings{}, fmt.Errorf("metric %d from %s to %s: %w", input.MetricID, from, until, err)
+	}
+
+	out := readings{
+		MetricID: input.MetricID, UnitID: input.UnitID, From: from.String(), To: until.String(), Readings: []reading{},
+	}
+
+	for _, one := range read {
+		out.Readings = append(out.Readings, reading{Date: one.Day.String(), Value: round(one.Value)})
+	}
+
+	return nil, out, nil
+}
+
+func (a account) measure(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input measured,
+) (*mcp.CallToolResult, recorded, error) {
+	date, err := a.day(ctx, input.Date)
+	if err != nil {
+		return nil, recorded{}, err
+	}
+
+	biometricID, err := a.client.AddBiometric(ctx, cronometer.Biometric{
+		Day: date, MetricID: input.MetricID, UnitID: input.UnitID, Value: input.Value,
+	})
+	if err != nil {
+		return nil, recorded{}, fmt.Errorf("recording metric %d on %s: %w", input.MetricID, date, err)
+	}
+
+	return nil, recorded{
+		EntryID: entryID(cronometer.Ref{Kind: cronometer.KindBiometric, ID: biometricID}), Date: date.String(),
 	}, nil
 }
 

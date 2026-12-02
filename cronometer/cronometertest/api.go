@@ -47,6 +47,15 @@ const (
 	WalkingID   = 12
 )
 
+// The metrics a new API knows, and their units.
+const (
+	WeightID    = 1
+	KilogramsID = 1
+	PoundsID    = 2
+	BodyFatID   = 8
+	PercentID   = 13
+)
+
 // The nutrients of a new API's catalogue.
 const (
 	Energy  = 208
@@ -57,8 +66,11 @@ const (
 )
 
 const (
-	maxBody       = 1 << 20
-	resultOK      = "SUCCESS"
+	maxBody  = 1 << 20
+	resultOK = "SUCCESS"
+	// What a day written as a number has its year and its month multiplied by.
+	perYear       = 10000
+	perMonth      = 100
 	resultFailure = "FAILURE"
 	// newNote is the id a form gives a note that is not yet one.
 	newNote       = "0"
@@ -413,6 +425,9 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		"/api/v2/get_activity_forest":   a.getActivityForest,
 		"/api/v2/all_legacy_activities": a.getLegacyActivities,
 		"/api/v2/add_exercise":          a.addExercise,
+		"/api/v2/get_metrics":           a.getMetrics,
+		"/api/v2/get_biometrics":        a.getBiometrics,
+		"/api/v2/add_biometric":         a.addBiometric,
 		"/api/v2/copy":                  a.copyDay,
 	}[r.URL.Path]
 	if !known {
@@ -755,6 +770,74 @@ func (a *API) addExercise(body map[string]any) map[string]any {
 	}
 
 	return map[string]any{"result": resultOK, "id": json.Number(a.put(field[string](exercise, "day"), exercise))}
+}
+
+func (*API) getMetrics(map[string]any) map[string]any {
+	return map[string]any{"result": resultOK, "metrics": []map[string]any{
+		{"id": WeightID, "name": "Weight", "legacy": false, "units": []map[string]any{
+			{"id": KilogramsID, "name": "kg"}, {"id": PoundsID, "name": "lbs"},
+		}},
+		{"id": BodyFatID, "name": "Body Fat", "legacy": false, "units": []map[string]any{
+			{"id": PercentID, "name": "%"},
+		}},
+	}}
+}
+
+// getBiometrics is a metric's readings from a day to another: one a day,
+// the average of that day's, the day written with its zeros. The readings
+// are given as they were recorded, in whatever unit is asked.
+func (a *API) getBiometrics(body map[string]any) map[string]any {
+	from, until := dayNumber(field[string](body, "start")), dayNumber(field[string](body, "end"))
+	readings := []map[string]any{}
+
+	days := slices.Collect(maps.Keys(a.days))
+	slices.SortFunc(days, func(one, other string) int { return dayNumber(one) - dayNumber(other) })
+
+	for _, day := range days {
+		number := dayNumber(day)
+
+		var sum, count float64
+
+		for _, entry := range a.days[day] {
+			if entry["type"] == kindBiometric && integer(entry["metricId"]) == integer(body["metricId"]) {
+				sum += float(entry["amount"])
+				count++
+			}
+		}
+
+		if count == 0 || number < from || number > until {
+			continue
+		}
+
+		readings = append(readings, map[string]any{
+			"day":   fmt.Sprintf("%04d-%02d-%02d", number/perYear, number/perMonth%perMonth, number%perMonth),
+			"value": sum / count,
+		})
+	}
+
+	return map[string]any{"result": resultOK, "data": readings}
+}
+
+// dayNumber is a day written as the API writes one in a request, 2026-3-7,
+// as a number that orders it: 20260307. Zero for what is no day.
+func dayNumber(day string) int {
+	var year, month, date int
+
+	if _, err := fmt.Sscanf(day, "%d-%d-%d", &year, &month, &date); err != nil {
+		return 0
+	}
+
+	return year*perYear + month*perMonth + date
+}
+
+func (a *API) addBiometric(body map[string]any) map[string]any {
+	biometric := field[map[string]any](body, "biometric")
+
+	if metric := integer(biometric["metricId"]); metric != WeightID && metric != BodyFatID {
+		return refuse("No such metric")
+	}
+
+	return map[string]any{"result": resultOK, "id": json.Number(a.put(field[string](biometric, "day"), biometric))}
 }
 
 // consumed is what the servings among entries hold, by nutrient.
