@@ -1,0 +1,518 @@
+// Package tools is the MCP tools over one Cronometer account: its diary,
+// the foods to log in it, and what it consumed. Add puts them on a server
+// for one cronometer.Client, whatever the server is reached through.
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/duncanite/mcp-cronometer/cronometer"
+)
+
+// Instructions is what a server that has these tools tells its client of
+// them.
+const Instructions = "One person's Cronometer account: their food diary, Cronometer's food database, " +
+	"and what they consumed of each nutrient. To log a food: search_foods, then food for its measures, " +
+	"then add_entry. Dates are YYYY-MM-DD in the account's time zone; a tool given none answers for today " +
+	"and says which day that is."
+
+const (
+	unitGrams    = "g"
+	unitServings = "servings"
+	// hundredth is the precision amounts are given to: a day's vitamins
+	// are counted in hundredths of a milligram.
+	hundredth = 100
+)
+
+type day struct {
+	Date string `json:"date,omitempty" jsonschema:"the day, YYYY-MM-DD; today in the account's time zone when left out"`
+}
+
+type group struct {
+	Name string `json:"name"`
+}
+
+type entry struct {
+	EntryID   string   `json:"entryId,omitempty"   jsonschema:"names a food entry to update_entry and remove_entries"`
+	Kind      string   `json:"kind"                jsonschema:"Serving for a food; Exercise, Note or Biometric otherwise"`
+	Name      string   `json:"name"`
+	Group     string   `json:"group"               jsonschema:"the diary group, a meal, the entry is in"`
+	FoodID    int64    `json:"foodId,omitempty"`
+	MeasureID int64    `json:"measureId,omitempty"`
+	Measure   string   `json:"measure,omitempty"`
+	Amount    float64  `json:"amount,omitempty"`
+	Unit      string   `json:"unit,omitempty"      jsonschema:"what amount counts: g or servings"`
+	Kcal      *float64 `json:"kcal,omitempty"`
+	ProteinG  *float64 `json:"proteinG,omitempty"`
+	CarbsG    *float64 `json:"carbsG,omitempty"`
+	FatG      *float64 `json:"fatG,omitempty"`
+}
+
+type energy struct {
+	TargetKcal    float64 `json:"targetKcal"    jsonschema:"the day's target, as Cronometer computes it"`
+	ConsumedKcal  float64 `json:"consumedKcal"`
+	RemainingKcal float64 `json:"remainingKcal"`
+}
+
+type diary struct {
+	Date    string  `json:"date"`
+	Groups  []group `json:"groups"           jsonschema:"the account's diary groups, by the names add_entry takes"`
+	Entries []entry `json:"entries"`
+	Energy  *energy `json:"energy,omitempty"`
+}
+
+type content struct {
+	Name     string  `json:"name"`
+	Amount   float64 `json:"amount"`
+	Unit     string  `json:"unit,omitempty"`
+	Category string  `json:"category,omitempty"`
+}
+
+type nutrition struct {
+	Date      string    `json:"date"`
+	Nutrients []content `json:"nutrients" jsonschema:"every nutrient the account tracks in Cronometer"`
+}
+
+type query struct {
+	Query string `json:"query" jsonschema:"a food's name, or words of it"`
+}
+
+type hit struct {
+	FoodID    int64  `json:"foodId"`
+	Name      string `json:"name"`
+	Source    string `json:"source,omitempty"`
+	MeasureID int64  `json:"measureId"`
+	Measure   string `json:"measure,omitempty"`
+}
+
+type hits struct {
+	Foods []hit `json:"foods"`
+}
+
+type foodID struct {
+	FoodID int64 `json:"foodId"`
+}
+
+type measure struct {
+	MeasureID int64   `json:"measureId"`
+	Name      string  `json:"name"`
+	Quantity  float64 `json:"quantity"        jsonschema:"how many of name one measure is"`
+	Grams     float64 `json:"grams,omitempty" jsonschema:"what one measure weighs"`
+	Servings  bool    `json:"servings"        jsonschema:"an amount under this measure counts servings, not grams"`
+}
+
+type food struct {
+	FoodID           int64     `json:"foodId"`
+	Name             string    `json:"name"`
+	Source           string    `json:"source,omitempty"`
+	DefaultMeasureID int64     `json:"defaultMeasureId"`
+	Measures         []measure `json:"measures"`
+	Per              string    `json:"per"              jsonschema:"what the nutrients are for: 100 g or 1 serving"`
+	Nutrients        []content `json:"nutrients"`
+}
+
+type added struct {
+	FoodID    int64   `json:"foodId"`
+	MeasureID int64   `json:"measureId"      jsonschema:"one of the food's measures, the one the diary shows the amount in"`
+	Amount    float64 `json:"amount"         jsonschema:"grams eaten whatever the measure; servings under a measure that counts servings"`
+	Group     string  `json:"group"          jsonschema:"the name of one of the account's diary groups"`
+	Date      string  `json:"date,omitempty" jsonschema:"the day, YYYY-MM-DD; today in the account's time zone when left out"`
+	Time      string  `json:"time,omitempty" jsonschema:"the time eaten, HH:MM; now when left out"`
+}
+
+type logged struct {
+	EntryID string `json:"entryId"`
+	Date    string `json:"date"`
+	Group   string `json:"group"`
+}
+
+type updated struct {
+	EntryID   string   `json:"entryId"`
+	Date      string   `json:"date,omitempty"      jsonschema:"the day the entry is on, YYYY-MM-DD; today when left out"`
+	Amount    *float64 `json:"amount,omitempty"    jsonschema:"a new amount, in what the entry's amount counts"`
+	MeasureID *int64   `json:"measureId,omitempty" jsonschema:"another of the food's measures"`
+	Group     *string  `json:"group,omitempty"     jsonschema:"another diary group, by name"`
+}
+
+type removed struct {
+	EntryIDs []string `json:"entryIds"`
+	Date     string   `json:"date,omitempty" jsonschema:"the day the entries are on, YYYY-MM-DD; today when left out"`
+}
+
+type done struct {
+	Date    string   `json:"date"`
+	Entries []string `json:"entryIds"`
+}
+
+// account is the tools' handlers, on one account.
+type account struct {
+	client *cronometer.Client
+}
+
+// Add adds the tools to server, for the account client is for.
+func Add(server *mcp.Server, client *cronometer.Client) {
+	handlers := account{client: client}
+	reads := &mcp.ToolAnnotations{ReadOnlyHint: true}
+	additive, destructive := false, true
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "diary",
+		Description: "A day of the diary: its entries with what each holds, the diary groups, and the day's energy.",
+		Annotations: reads,
+	}, observed("diary", handlers.diary))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "nutrition",
+		Description: "What was consumed on a day of every nutrient the account tracks.",
+		Annotations: reads,
+	}, observed("nutrition", handlers.nutrition))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "search_foods",
+		Description: "Search Cronometer's foods, the account's own among them, best match first.",
+		Annotations: reads,
+	}, observed("search_foods", handlers.search))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "food",
+		Description: "A food's measures and nutrients.",
+		Annotations: reads,
+	}, observed("food", handlers.food))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "add_entry",
+		Description: "Log an amount of a food in the diary.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
+	}, observed("add_entry", handlers.add))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "update_entry",
+		Description: "Change a food entry's amount or measure, or move it to another diary group.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
+	}, observed("update_entry", handlers.update))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "remove_entries",
+		Description: "Remove food entries from a day of the diary: all of those named, or none.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: false},
+	}, observed("remove_entries", handlers.remove))
+}
+
+// observed is a tool's handler that logs each call: which tool, how it
+// ended and how long it took, and nothing of what was asked or answered.
+func observed[In, Out any](name string, handler mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, Out] {
+	return func(ctx context.Context, request *mcp.CallToolRequest, input In) (*mcp.CallToolResult, Out, error) {
+		started := time.Now()
+		result, out, err := handler(ctx, request, input)
+
+		slog.InfoContext(
+			ctx,
+			"tool called",
+			slog.String(
+				"tool",
+				name,
+			),
+			slog.String("outcome", outcome(err)),
+			slog.Duration("duration", time.Since(started)),
+		)
+
+		return result, out, err
+	}
+}
+
+// outcome is how a call ended, as one word.
+func outcome(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, cronometer.ErrArgument):
+		return "argument"
+	case errors.Is(err, cronometer.ErrCredentials):
+		return "credentials"
+	case errors.Is(err, cronometer.ErrRefused):
+		return "refused"
+	case errors.Is(err, cronometer.ErrAnswer):
+		return "answer"
+	default:
+		return "failed"
+	}
+}
+
+// day is the day a tool was given, or today in the account's time zone.
+func (a account) day(ctx context.Context, text string) (cronometer.Day, error) {
+	if text == "" {
+		today, _, err := a.client.Now(ctx)
+		if err != nil {
+			return cronometer.Day{}, fmt.Errorf("today: %w", err)
+		}
+
+		return today, nil
+	}
+
+	given, err := cronometer.ParseDay(text)
+	if err != nil {
+		return cronometer.Day{}, fmt.Errorf("date: %w", err)
+	}
+
+	return given, nil
+}
+
+// group is the number of the diary group of that name, among those the
+// account shows. Names are compared as they read: no case, no outer space.
+func (a account) group(ctx context.Context, name string) (cronometer.Group, error) {
+	groups, err := a.client.Groups(ctx)
+	if err != nil {
+		return cronometer.Group{}, fmt.Errorf("the diary groups: %w", err)
+	}
+
+	var (
+		found []cronometer.Group
+		names []string
+	)
+
+	for _, candidate := range groups {
+		if !candidate.Enabled {
+			continue
+		}
+
+		names = append(names, candidate.Name)
+
+		if strings.EqualFold(strings.TrimSpace(candidate.Name), strings.TrimSpace(name)) {
+			found = append(found, candidate)
+		}
+	}
+
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		return cronometer.Group{}, fmt.Errorf("%w: no diary group %q; the account's are %s",
+			cronometer.ErrArgument, name, strings.Join(names, ", "))
+	default:
+		return cronometer.Group{}, fmt.Errorf("%w: the account has %d diary groups named %q",
+			cronometer.ErrArgument, len(found), name)
+	}
+}
+
+func (a account) diary(ctx context.Context, _ *mcp.CallToolRequest, input day) (*mcp.CallToolResult, diary, error) {
+	date, err := a.day(ctx, input.Date)
+	if err != nil {
+		return nil, diary{}, err
+	}
+
+	read, err := a.client.Diary(ctx, date)
+	if err != nil {
+		return nil, diary{}, fmt.Errorf("the diary of %s: %w", date, err)
+	}
+
+	out := diary{Date: read.Day.String(), Groups: []group{}, Entries: []entry{}}
+	names := map[int]string{}
+
+	for _, known := range read.Groups {
+		names[known.Number] = known.Name
+
+		if known.Enabled {
+			out.Groups = append(out.Groups, group{Name: known.Name})
+		}
+	}
+
+	for _, line := range read.Entries {
+		listed := entry{
+			EntryID: line.ID, Kind: line.Kind, Name: line.Name, Group: names[line.Group],
+			FoodID: line.FoodID, MeasureID: line.MeasureID, Measure: line.Measure, Amount: round(line.Amount),
+		}
+
+		if line.Kind == cronometer.KindServing {
+			listed.Unit = unit(line.Servings)
+		}
+
+		if held := line.Macros; held != nil {
+			kcal, protein, carbs, fat := round(held.Energy), round(held.Protein), round(held.Carbs), round(held.Fat)
+			listed.Kcal, listed.ProteinG, listed.CarbsG, listed.FatG = &kcal, &protein, &carbs, &fat
+		}
+
+		out.Entries = append(out.Entries, listed)
+	}
+
+	if read.Energy != nil {
+		out.Energy = &energy{
+			TargetKcal:    round(read.Energy.Target),
+			ConsumedKcal:  round(read.Energy.Consumed),
+			RemainingKcal: round(read.Energy.Target - read.Energy.Consumed),
+		}
+	}
+
+	return nil, out, nil
+}
+
+func (a account) nutrition(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input day,
+) (*mcp.CallToolResult, nutrition, error) {
+	date, err := a.day(ctx, input.Date)
+	if err != nil {
+		return nil, nutrition{}, err
+	}
+
+	read, err := a.client.Nutrition(ctx, date)
+	if err != nil {
+		return nil, nutrition{}, fmt.Errorf("the nutrition of %s: %w", date, err)
+	}
+
+	return nil, nutrition{Date: read.Day.String(), Nutrients: contents(read.Nutrients)}, nil
+}
+
+func (a account) search(ctx context.Context, _ *mcp.CallToolRequest, input query) (*mcp.CallToolResult, hits, error) {
+	found, err := a.client.Search(ctx, input.Query)
+	if err != nil {
+		return nil, hits{}, fmt.Errorf("the search: %w", err)
+	}
+
+	out := hits{Foods: []hit{}}
+	for _, one := range found {
+		out.Foods = append(out.Foods, hit{
+			FoodID: one.ID, Name: one.Name, Source: one.Source, MeasureID: one.MeasureID, Measure: one.Measure,
+		})
+	}
+
+	return nil, out, nil
+}
+
+func (a account) food(ctx context.Context, _ *mcp.CallToolRequest, input foodID) (*mcp.CallToolResult, food, error) {
+	read, err := a.client.Food(ctx, input.FoodID)
+	if err != nil {
+		return nil, food{}, fmt.Errorf("food %d: %w", input.FoodID, err)
+	}
+
+	out := food{
+		FoodID: read.ID, Name: read.Name, Source: read.Source, DefaultMeasureID: read.DefaultMeasureID,
+		Measures: []measure{}, Per: "100 g", Nutrients: contents(read.Nutrients),
+	}
+
+	for _, one := range read.Measures {
+		out.Measures = append(out.Measures, measure{
+			MeasureID: one.ID, Name: one.Name, Quantity: one.Quantity, Grams: one.Grams, Servings: one.Servings,
+		})
+
+		if one.Servings && one.ID == read.DefaultMeasureID {
+			out.Per = "1 serving"
+		}
+	}
+
+	return nil, out, nil
+}
+
+func (a account) add(ctx context.Context, _ *mcp.CallToolRequest, input added) (*mcp.CallToolResult, logged, error) {
+	var (
+		date  cronometer.Day
+		clock cronometer.Clock
+		err   error
+	)
+
+	// A day and a time that are both given need no now, which an account
+	// with no time zone does not have.
+	if input.Date == "" || input.Time == "" {
+		if date, clock, err = a.client.Now(ctx); err != nil {
+			return nil, logged{}, fmt.Errorf("now: %w", err)
+		}
+	}
+
+	if input.Date != "" {
+		if date, err = cronometer.ParseDay(input.Date); err != nil {
+			return nil, logged{}, fmt.Errorf("date: %w", err)
+		}
+	}
+
+	if input.Time != "" {
+		if clock, err = cronometer.ParseClock(input.Time); err != nil {
+			return nil, logged{}, fmt.Errorf("time: %w", err)
+		}
+	}
+
+	into, err := a.group(ctx, input.Group)
+	if err != nil {
+		return nil, logged{}, err
+	}
+
+	entryID, err := a.client.Add(ctx, cronometer.Serving{
+		Day:       date,
+		Time:      clock,
+		Group:     into.Number,
+		FoodID:    input.FoodID,
+		MeasureID: input.MeasureID,
+		Amount:    input.Amount,
+	})
+	if err != nil {
+		return nil, logged{}, fmt.Errorf("logging food %d on %s: %w", input.FoodID, date, err)
+	}
+
+	return nil, logged{EntryID: entryID, Date: date.String(), Group: into.Name}, nil
+}
+
+func (a account) update(ctx context.Context, _ *mcp.CallToolRequest, input updated) (*mcp.CallToolResult, done, error) {
+	date, err := a.day(ctx, input.Date)
+	if err != nil {
+		return nil, done{}, err
+	}
+
+	change := cronometer.Change{Amount: input.Amount, MeasureID: input.MeasureID}
+
+	if input.Group != nil {
+		into, groupErr := a.group(ctx, *input.Group)
+		if groupErr != nil {
+			return nil, done{}, groupErr
+		}
+
+		change.Group = &into.Number
+	}
+
+	if err = a.client.Change(ctx, date, input.EntryID, change); err != nil {
+		return nil, done{}, fmt.Errorf("changing entry %s of %s: %w", input.EntryID, date, err)
+	}
+
+	return nil, done{Date: date.String(), Entries: []string{input.EntryID}}, nil
+}
+
+func (a account) remove(ctx context.Context, _ *mcp.CallToolRequest, input removed) (*mcp.CallToolResult, done, error) {
+	date, err := a.day(ctx, input.Date)
+	if err != nil {
+		return nil, done{}, err
+	}
+
+	if err = a.client.Remove(ctx, date, input.EntryIDs...); err != nil {
+		return nil, done{}, fmt.Errorf("removing from %s: %w", date, err)
+	}
+
+	return nil, done{Date: date.String(), Entries: input.EntryIDs}, nil
+}
+
+// contents is nutrients as a tool lists them. One the account's catalogue
+// has no name for is listed by its number.
+func contents(held []cronometer.Content) []content {
+	out := make([]content, 0, len(held))
+
+	for _, one := range held {
+		name := one.Name
+		if name == "" {
+			name = fmt.Sprintf("nutrient %d", one.ID)
+		}
+
+		out = append(out, content{Name: name, Amount: round(one.Amount), Unit: one.Unit, Category: one.Category})
+	}
+
+	return out
+}
+
+func unit(servings bool) string {
+	if servings {
+		return unitServings
+	}
+
+	return unitGrams
+}
+
+// round is an amount to the hundredth.
+func round(amount float64) float64 { return math.Round(amount*hundredth) / hundredth }

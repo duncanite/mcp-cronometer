@@ -81,6 +81,11 @@ golangci:
         ignore-decls:
           - w http.ResponseWriter
           - r *http.Request
+      depguard:
+        rules:
+          main:
+            allow:
+              - github.com/modelcontextprotocol/go-sdk
       wrapcheck:
         ignore-package-globs:
           - github.com/duncanite/mcp-cronometer/*

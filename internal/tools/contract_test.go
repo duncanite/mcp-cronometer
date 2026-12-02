@@ -1,0 +1,440 @@
+package tools_test
+
+// The contract: seven tools on a server, for one account.
+//
+//   - diary, nutrition, search_foods and food change nothing and say so;
+//     remove_entries and update_entry say they may destroy.
+//   - A tool given no date answers for today in the account's time zone,
+//     and says which day that is.
+//   - A diary group is named, by one of the names the account shows,
+//     whatever its case; a name the account does not show, or shows twice,
+//     is refused with the names there are.
+//   - What a tool refuses is an error result, never a result that reads as
+//     a success.
+//   - A call is logged as its tool, how it ended, in one word of six, and
+//     how long it took: nothing of what was asked or answered, nothing of
+//     the account's.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/duncanite/mcp-cronometer/cronometer"
+	"github.com/duncanite/mcp-cronometer/cronometer/cronometertest"
+	"github.com/duncanite/mcp-cronometer/internal/tools"
+)
+
+const (
+	march7     = "2026-03-07"
+	march7Wire = "2026-3-7"
+)
+
+// served is a client's session with a server that has the tools, on the
+// fake's account.
+func served(t *testing.T) (*mcp.ClientSession, *cronometertest.API) {
+	t.Helper()
+
+	api := cronometertest.New()
+	t.Cleanup(api.Close)
+
+	account := cronometer.New(
+		cronometer.Credentials{Email: cronometertest.Email, Password: cronometertest.Password},
+		cronometer.Options{BaseURL: api.URL, HTTP: api.Client()},
+	)
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "tools", Version: "test"}, nil)
+	tools.Add(server, account)
+
+	serverSide, clientSide := mcp.NewInMemoryTransports()
+
+	if _, err := server.Connect(t.Context(), serverSide, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).
+		Connect(t.Context(), clientSide, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = session.Close() })
+
+	return session, api
+}
+
+// call is a tool's answer: what it returned, or the text of its refusal.
+func call(t *testing.T, session *mcp.ClientSession, tool string, arguments map[string]any) (map[string]any, string) {
+	t.Helper()
+
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: arguments})
+	if err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+
+	if result.IsError {
+		text, isText := result.Content[0].(*mcp.TextContent)
+		if !isText {
+			t.Fatalf("%s refused with %v, which is no text", tool, result.Content[0])
+		}
+
+		return nil, text.Text
+	}
+
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var answered map[string]any
+	if err = json.Unmarshal(raw, &answered); err != nil {
+		t.Fatal(err)
+	}
+
+	return answered, ""
+}
+
+// item is the object at an index of a list an answer holds, or the test
+// fails.
+func item(t *testing.T, answered map[string]any, list string, index int) map[string]any {
+	t.Helper()
+
+	items, isList := answered[list].([]any)
+	if !isList || index >= len(items) {
+		t.Fatalf("%s is %v, want a list of more than %d", list, answered[list], index)
+	}
+
+	object, isObject := items[index].(map[string]any)
+	if !isObject {
+		t.Fatalf("%s[%d] is %v, want an object", list, index, items[index])
+	}
+
+	return object
+}
+
+// TestTools: the seven tools, and what each says of itself.
+func TestTools(t *testing.T) {
+	t.Parallel()
+
+	session, _ := served(t)
+
+	listed, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]string{}
+
+	for _, tool := range listed.Tools {
+		destroys := tool.Annotations.DestructiveHint != nil && *tool.Annotations.DestructiveHint
+		got[tool.Name] = fmt.Sprintf("reads=%t destroys=%t", tool.Annotations.ReadOnlyHint, destroys)
+
+		if tool.Description == "" {
+			t.Errorf("%s has no description", tool.Name)
+		}
+	}
+
+	want := map[string]string{
+		"diary": "reads=true destroys=false", "nutrition": "reads=true destroys=false",
+		"search_foods": "reads=true destroys=false", "food": "reads=true destroys=false",
+		"add_entry": "reads=false destroys=false", "update_entry": "reads=false destroys=true",
+		"remove_entries": "reads=false destroys=true",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("tools: %v, want %v", got, want)
+	}
+}
+
+// TestLogAFood: a food is found, read, logged in a group named in another
+// case, read back in the diary, changed, moved and removed.
+func TestLogAFood(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+
+	found, _ := call(t, session, "search_foods", map[string]any{"query": "oats"})
+	hit := item(t, found, "foods", 0)
+
+	if hit["foodId"] != float64(cronometertest.OatsID) || hit["name"] != "Rolled oats" {
+		t.Fatalf("search: %v", found)
+	}
+
+	read, _ := call(t, session, "food", map[string]any{"foodId": hit["foodId"]})
+	cup := item(t, read, "measures", 1)
+
+	if read["per"] != "100 g" || cup["name"] != "cup" || cup["grams"] != float64(80) || cup["servings"] != false {
+		t.Fatalf("food: %v", read)
+	}
+
+	stew, _ := call(t, session, "food", map[string]any{"foodId": cronometertest.StewID})
+	if stew["per"] != "1 serving" {
+		t.Fatalf("a food counted in servings: %v", stew)
+	}
+
+	logged, refusal := call(t, session, "add_entry", map[string]any{
+		"foodId": hit["foodId"], "measureId": cup["measureId"], "amount": 40,
+		"group": " lunch ", "date": march7, "time": "12:30",
+	})
+	if refusal != "" || logged["date"] != march7 || logged["group"] != "Lunch" {
+		t.Fatalf("add_entry: %v %s", logged, refusal)
+	}
+
+	if entries := api.Entries(march7Wire); len(entries) != 1 || entries[0]["time"] != "12:30:0" ||
+		entries[0]["order"] != json.Number("131073") {
+		t.Fatalf("logged: %v", entries)
+	}
+
+	day, _ := call(t, session, "diary", map[string]any{"date": march7})
+	line := item(t, day, "entries", 0)
+	want := map[string]any{
+		"entryId": logged["entryId"], "kind": "Serving", "name": "Rolled oats", "group": "Lunch",
+		"foodId": float64(cronometertest.OatsID), "measureId": float64(cronometertest.OatsCupID), "measure": "cup",
+		"amount": float64(40), "unit": "g", "kcal": float64(152), "proteinG": 5.2, "carbsG": 27.2, "fatG": 2.6,
+	}
+
+	if fmt.Sprint(line) != fmt.Sprint(want) {
+		t.Fatalf("diary entry: %v, want %v", line, want)
+	}
+
+	if fmt.Sprint(day["groups"]) != "[map[name:Uncategorized] map[name:Breakfast] map[name:Lunch] "+
+		"map[name:Dinner] map[name:Snacks]]" ||
+		fmt.Sprint(day["energy"]) != "map[consumedKcal:152 remainingKcal:1848 targetKcal:2000]" {
+		t.Fatalf("diary: %v", day)
+	}
+
+	consumed, _ := call(t, session, "nutrition", map[string]any{"date": march7})
+	if first := item(t, consumed, "nutrients", 0); consumed["date"] != march7 ||
+		fmt.Sprint(first) != "map[amount:152 category:General name:Energy unit:kcal]" {
+		t.Fatalf("nutrition: %v", consumed)
+	}
+
+	_, refusal = call(t, session, "update_entry", map[string]any{
+		"entryId": logged["entryId"], "date": march7, "amount": 60, "group": "DINNER",
+	})
+	if entries := api.Entries(march7Wire); refusal != "" || len(entries) != 1 ||
+		entries[0]["grams"] != json.Number("60") || entries[0]["order"] != json.Number("196609") {
+		t.Fatalf("update_entry: %s %v", refusal, entries)
+	}
+
+	removed, refusal := call(t, session, "remove_entries", map[string]any{
+		"entryIds": []any{logged["entryId"]}, "date": march7,
+	})
+	if refusal != "" || len(api.Entries(march7Wire)) != 0 || removed["date"] != march7 {
+		t.Fatalf("remove_entries: %v %s", removed, refusal)
+	}
+}
+
+// TestToday: a tool given no date answers for today in the account's time
+// zone, which is not the machine's, and logs at the time it is there.
+func TestToday(t *testing.T) {
+	t.Parallel()
+
+	session, _ := served(t)
+
+	zone, err := time.LoadLocation(cronometertest.Zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := time.Now().In(zone).Format(time.DateOnly)
+	day, _ := call(t, session, "diary", nil)
+	logged, refusal := call(t, session, "add_entry", map[string]any{
+		"foodId": cronometertest.OatsID, "measureId": cronometertest.OatsGramID, "amount": 10, "group": "Snacks",
+	})
+	after := time.Now().In(zone).Format(time.DateOnly)
+
+	for _, answered := range []map[string]any{day, logged} {
+		if date := fmt.Sprint(answered["date"]); refusal != "" || !slices.Contains([]string{before, after}, date) {
+			t.Fatalf("today is %v, between %s and %s (%s)", answered["date"], before, after, refusal)
+		}
+	}
+
+	session, api := served(t)
+	api.Zone = ""
+
+	if _, refusal = call(t, session, "diary", nil); !strings.Contains(refusal, "no time zone") {
+		t.Fatalf("today, for an account with no time zone: %q", refusal)
+	}
+
+	_, refusal = call(t, session, "add_entry", map[string]any{
+		"foodId": cronometertest.OatsID, "measureId": cronometertest.OatsGramID, "amount": 10, "group": "Snacks",
+		"date": march7, "time": "07:00",
+	})
+	if refusal != "" || len(api.Entries(march7Wire)) != 1 {
+		t.Fatalf("a day and a time given, for an account with no time zone: %q", refusal)
+	}
+}
+
+// recorded is the log records a handler was given, at every level.
+type recorded struct {
+	mu      sync.Mutex
+	records []map[string]string
+}
+
+func (*recorded) Enabled(context.Context, slog.Level) bool { return true }
+
+func (r *recorded) Handle(_ context.Context, record slog.Record) error {
+	seen := map[string]string{"": record.Message}
+
+	record.Attrs(func(attr slog.Attr) bool {
+		seen[attr.Key] = attr.Value.String()
+
+		return true
+	})
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.records = append(r.records, seen)
+
+	return nil
+}
+
+func (r *recorded) WithAttrs([]slog.Attr) slog.Handler { return r }
+
+func (r *recorded) WithGroup(string) slog.Handler { return r }
+
+// TestLogs: every tool called, rightly and wrongly, on an account whose
+// groups, foods and days have names; each call is one record of the tool,
+// one of six words and a duration, and no record has a word of the
+// account's.
+//
+//nolint:paralleltest // the log is the process's: no other test runs while it is replaced
+func TestLogs(t *testing.T) {
+	log := &recorded{}
+	before := slog.Default()
+
+	slog.SetDefault(slog.New(log))
+	t.Cleanup(func() { slog.SetDefault(before) })
+
+	session, api := served(t)
+	api.Prefs = map[string]any{"DG02": "Elevenses"}
+	logged := api.Log(march7Wire, map[string]any{
+		"foodId": cronometertest.OatsID, "measureId": cronometertest.OatsGramID, "grams": 40, "order": 1<<16 | 1,
+	})
+
+	calls := []struct {
+		tool      string
+		arguments map[string]any
+		outcome   string
+	}{
+		{"diary", map[string]any{"date": march7}, "ok"},
+		{"diary", map[string]any{"date": "2026-02-30"}, "argument"},
+		{"nutrition", map[string]any{"date": march7}, "ok"},
+		{"search_foods", map[string]any{"query": "oats"}, "ok"},
+		{"search_foods", map[string]any{"query": " "}, "argument"},
+		{"food", map[string]any{"foodId": cronometertest.OatsID}, "ok"},
+		{"food", map[string]any{"foodId": 9}, "argument"},
+		{"add_entry", map[string]any{
+			"foodId": cronometertest.StewID, "measureId": cronometertest.StewServingID, "amount": 1,
+			"group": "Elevenses", "date": march7, "time": "11:00",
+		}, "ok"},
+		{"add_entry", map[string]any{
+			"foodId": 9, "measureId": 1, "amount": 1, "group": "Elevenses", "date": march7, "time": "11:00",
+		}, "refused"},
+		{
+			"add_entry",
+			map[string]any{
+				"foodId":    cronometertest.OatsID,
+				"measureId": 1,
+				"amount":    1,
+				"group":     "Supper",
+				"date":      march7,
+				"time":      "11:00",
+			},
+			"argument",
+		},
+		{"update_entry", map[string]any{"entryId": logged, "date": march7, "amount": 55, "group": "Dinner"}, "ok"},
+		{"update_entry", map[string]any{"entryId": "12", "date": march7, "amount": 55}, "argument"},
+		{"remove_entries", map[string]any{"entryIds": []any{logged}, "date": march7}, "ok"},
+		{"remove_entries", map[string]any{"entryIds": []any{"12"}, "date": march7}, "argument"},
+	}
+
+	for _, made := range calls {
+		call(t, session, made.tool, made.arguments)
+	}
+
+	api.Close()
+
+	calls = append(calls, struct {
+		tool      string
+		arguments map[string]any
+		outcome   string
+	}{"search_foods", map[string]any{"query": "oats"}, "failed"})
+
+	call(t, session, "search_foods", map[string]any{"query": "oats"})
+
+	log.mu.Lock()
+	defer log.mu.Unlock()
+
+	if len(log.records) != len(calls) {
+		t.Fatalf("%d records for %d calls: %v", len(log.records), len(calls), log.records)
+	}
+
+	for i, record := range log.records {
+		if _, err := time.ParseDuration(record["duration"]); err != nil || len(record) != 4 ||
+			record[""] != "tool called" || record["tool"] != calls[i].tool || record["outcome"] != calls[i].outcome {
+			t.Errorf("call %d, %s: logged as %v, want the outcome %q", i, calls[i].tool, record, calls[i].outcome)
+		}
+
+		for _, word := range []string{
+			"Elevenses", "Supper", "Dinner", "oats", "Rolled", "stew", "Lentil", march7, "2026-02-30",
+			logged, cronometertest.Email, cronometertest.Password, "session-", "1001", "11:00",
+		} {
+			if text := strings.ToLower(fmt.Sprint(record)); strings.Contains(text, strings.ToLower(word)) {
+				t.Errorf("call %d, %s: the record %v has %q", i, calls[i].tool, record, word)
+			}
+		}
+	}
+}
+
+// TestRefusals: what a tool refuses is an error result that says why.
+func TestRefusals(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+	api.Prefs = map[string]any{"DG02": "Lunch", "DG05ON": "false"}
+
+	entry := func(group string) map[string]any {
+		return map[string]any{
+			"foodId": cronometertest.OatsID, "measureId": cronometertest.OatsGramID, "amount": 10,
+			"group": group, "date": march7, "time": "07:00",
+		}
+	}
+
+	for name, attempt := range map[string]struct {
+		tool      string
+		arguments map[string]any
+		says      string
+	}{
+		//nolint:dupword // the account shows two groups of that name
+		"a group that is none":      {"add_entry", entry("Elevenses"), "Uncategorized, Lunch, Lunch, Dinner"},
+		"a group the account hides": {"add_entry", entry("Snacks"), `no diary group "Snacks"`},
+		"a name two groups have":    {"add_entry", entry("Lunch"), "2 diary groups named"},
+		"a day that is none":        {"diary", map[string]any{"date": "2026-02-30"}, "YYYY-MM-DD"},
+		"a time that is none":       {"add_entry", map[string]any{"foodId": 1, "measureId": 1, "amount": 1, "group": "Dinner", "date": march7, "time": "7pm"}, "HH:MM"},
+		"an amount of nothing":      {"add_entry", map[string]any{"foodId": cronometertest.OatsID, "measureId": 11, "amount": 0, "group": "Dinner", "date": march7, "time": "07:00"}, "an amount of 0"},
+		"an amount that is text":    {"add_entry", map[string]any{"foodId": 1, "measureId": 1, "amount": "a lot", "group": "Dinner"}, "amount"},
+		"an entry that is none":     {"remove_entries", map[string]any{"entryIds": []any{"12"}, "date": march7}, `no serving "12"`},
+		"a food that is none":       {"food", map[string]any{"foodId": 9}, "no food 9"},
+		"an empty query":            {"search_foods", map[string]any{"query": ""}, "empty query"},
+		"an unknown argument":       {"diary", map[string]any{"day": march7}, "day"},
+	} {
+		answered, refusal := call(t, session, attempt.tool, attempt.arguments)
+		if answered != nil || !strings.Contains(refusal, attempt.says) {
+			t.Errorf("%s: answered %v, refused with %q, want %q in it", name, answered, refusal, attempt.says)
+		}
+	}
+
+	if logged := api.Entries(march7Wire); len(logged) != 0 {
+		t.Fatalf("a refused call logged %v", logged)
+	}
+}
