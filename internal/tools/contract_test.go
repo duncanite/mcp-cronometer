@@ -148,6 +148,7 @@ func TestTools(t *testing.T) {
 		"add_entry": "reads=false destroys=false", "update_entry": "reads=false destroys=true",
 		"remove_entries": "reads=false destroys=true",
 		"add_note":       "reads=false destroys=false", "update_note": "reads=false destroys=true",
+		"set_day_complete": "reads=false destroys=false", "copy_day": "reads=false destroys=false",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("tools: %v, want %v", got, want)
@@ -327,6 +328,43 @@ func TestNotes(t *testing.T) {
 	}
 }
 
+// TestDays: set_day_complete marks the day named; copy_day adds a day's
+// entries to another, and copies the day before when told no other.
+func TestDays(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+
+	api.Log("2026-3-6", map[string]any{
+		"foodId": cronometertest.OatsID, "measureId": cronometertest.OatsGramID,
+		"grams": 10, "order": 65537,
+	})
+	api.Log("2026-3-1", map[string]any{"type": "Note", "text": "older"})
+	api.Log(march7Wire, map[string]any{"type": "Note", "text": "kept"})
+
+	marked, refusal := call(t, session, "set_day_complete", map[string]any{"date": march7, "complete": true})
+	if refusal != "" || fmt.Sprint(marked) != "map[complete:true date:2026-03-07]" || !api.Completed[march7Wire] {
+		t.Fatalf("set_day_complete: %v %s", marked, refusal)
+	}
+
+	marked, refusal = call(t, session, "set_day_complete", map[string]any{"date": march7, "complete": false})
+	if refusal != "" || fmt.Sprint(marked) != "map[complete:false date:2026-03-07]" || api.Completed[march7Wire] {
+		t.Fatalf("set_day_complete, to not complete: %v %s", marked, refusal)
+	}
+
+	made, refusal := call(t, session, "copy_day", map[string]any{"to": march7})
+	if left := api.Entries(march7Wire); refusal != "" || fmt.Sprint(made) != "map[from:2026-03-06 to:2026-03-07]" ||
+		len(left) != 2 || left[0]["text"] != "kept" || left[1]["grams"] != 10 {
+		t.Fatalf("copy_day: %v %s, the day %v", made, refusal, api.Entries(march7Wire))
+	}
+
+	made, refusal = call(t, session, "copy_day", map[string]any{"from": "2026-03-01", "to": march7})
+	if left := api.Entries(march7Wire); refusal != "" || fmt.Sprint(made) != "map[from:2026-03-01 to:2026-03-07]" ||
+		len(left) != 3 || left[2]["text"] != "older" {
+		t.Fatalf("copy_day, from a day named: %v %s, the day %v", made, refusal, api.Entries(march7Wire))
+	}
+}
+
 // TestToday: a tool given no date answers for today in the account's time
 // zone, which is not the machine's, and logs at the time it is there.
 func TestToday(t *testing.T) {
@@ -459,6 +497,10 @@ func TestLogs(t *testing.T) {
 		{"add_note", map[string]any{"text": "felt queasy", "group": "Supper", "date": march7}, "argument"},
 		{"update_note", map[string]any{"entryId": "note:" + noted, "text": "felt bilious", "date": march7}, "ok"},
 		{"update_note", map[string]any{"entryId": "note:12", "text": "felt bilious", "date": march7}, "argument"},
+		{"set_day_complete", map[string]any{"date": march7, "complete": true}, "ok"},
+		{"set_day_complete", map[string]any{"date": "2026-02-30", "complete": true}, "argument"},
+		{"copy_day", map[string]any{"from": "2026-03-06", "to": march7}, "ok"},
+		{"copy_day", map[string]any{"from": march7, "to": march7}, "argument"},
 	}
 
 	called := map[string]bool{}
@@ -510,7 +552,7 @@ func TestLogs(t *testing.T) {
 		for _, word := range []string{
 			"Elevenses", "Supper", "Dinner", "oats", "Rolled", "stew", "Lentil", march7, "2026-02-30",
 			logged, cronometertest.Email, cronometertest.Password, "session-", "1001", "11:00",
-			noted, "queasy", "bilious", "faint",
+			noted, "queasy", "bilious", "faint", "2026-03-06",
 		} {
 			if text := strings.ToLower(fmt.Sprint(record)); strings.Contains(text, strings.ToLower(word)) {
 				t.Errorf("call %d, %s: the record %v has %q", i, calls[i].tool, record, word)
@@ -553,6 +595,9 @@ func TestRefusals(t *testing.T) {
 		"a note with no text":       {"add_note", map[string]any{"text": " ", "group": "Dinner", "date": march7, "time": "07:00"}, "a note with no text"},
 		"a food to update_note":     {"update_note", map[string]any{"entryId": "12", "text": "x", "date": march7}, "is no note"},
 		"a note that is not there":  {"update_note", map[string]any{"entryId": "note:12", "text": "x", "date": march7}, `no note "12"`},
+		"a day copied onto itself":  {"copy_day", map[string]any{"from": march7, "to": march7}, "copied onto itself"},
+		"a copy from no day":        {"copy_day", map[string]any{"from": "yesterday", "to": march7}, "YYYY-MM-DD"},
+		"a day marked as nothing":   {"set_day_complete", map[string]any{"date": march7}, "complete"},
 		"a note to update_entry":    {"update_entry", map[string]any{"entryId": "note:12", "amount": 2, "date": march7}, "is no food entry"},
 		"a food that is none":       {"food", map[string]any{"foodId": 9}, "no food 9"},
 		"an empty query":            {"search_foods", map[string]any{"query": ""}, "empty query"},

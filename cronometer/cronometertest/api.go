@@ -123,6 +123,9 @@ type API struct {
 	// note answers with, in place of the note's.
 	NoteAnswers string
 
+	// Completed is the days marked complete, written as the API writes them.
+	Completed map[string]bool
+
 	token string
 	// forgetAt is the method whose next request the session is forgotten
 	// before.
@@ -387,6 +390,8 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		"/api/v2/add_serving":          a.addServing,
 		"/api/v2/edit_serving":         a.editServing,
 		"/api/v2/get_nutrition_scores": a.getScores,
+		"/api/v2/set_complete":         a.setComplete,
+		"/api/v2/copy":                 a.copyDay,
 	}[r.URL.Path]
 	if !known {
 		w.WriteHeader(http.StatusNotFound)
@@ -667,6 +672,38 @@ func (a *API) getScores(body map[string]any) map[string]any {
 		{"title": "Vitamins", "components": []map[string]any{}},
 		{"title": "All Targets", "components": components},
 	}}
+}
+
+func (a *API) setComplete(body map[string]any) map[string]any {
+	complete, isBool := body["complete"].(bool)
+	if !isBool {
+		return refuse("No completeness")
+	}
+
+	if a.Completed == nil {
+		a.Completed = map[string]bool{}
+	}
+
+	a.Completed[field[string](body, "day")] = complete
+
+	return map[string]any{"result": resultOK}
+}
+
+// copyDay adds to a day the entries of another, each under a new id.
+func (a *API) copyDay(body map[string]any) map[string]any {
+	from, onto := field[string](body, "from"), field[string](body, "to")
+
+	if _, every := body["diaryGroupNumber"]; !every || body["diaryGroupNumber"] != nil {
+		return refuse("One group is not every group")
+	}
+
+	for _, entry := range append([]map[string]any(nil), a.days[from]...) {
+		copied := maps.Clone(entry)
+		delete(copied, idFields[field[string](copied, "type")])
+		a.put(onto, copied)
+	}
+
+	return map[string]any{"result": resultOK}
 }
 
 // consumed is what the servings among entries hold, by nutrient.

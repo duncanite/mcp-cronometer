@@ -162,6 +162,26 @@ type renoted struct {
 	Date    string `json:"date,omitempty" jsonschema:"the day the note is on, YYYY-MM-DD; today when left out"`
 }
 
+type completed struct {
+	Complete bool   `json:"complete"       jsonschema:"true to mark the day complete, false to mark it not"`
+	Date     string `json:"date,omitempty" jsonschema:"the day, YYYY-MM-DD; today in the account's time zone when left out"`
+}
+
+type completion struct {
+	Date     string `json:"date"`
+	Complete bool   `json:"complete"`
+}
+
+type copied struct {
+	From string `json:"from,omitempty" jsonschema:"the day to copy, YYYY-MM-DD; the day before to when left out"`
+	To   string `json:"to,omitempty"   jsonschema:"the day to copy onto, YYYY-MM-DD; today in the account's time zone when left out"`
+}
+
+type copying struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 type removed struct {
 	EntryIDs []string `json:"entryIds"       jsonschema:"the entries, by their entryId in diary"`
 	Date     string   `json:"date,omitempty" jsonschema:"the day the entries are on, YYYY-MM-DD; today when left out"`
@@ -223,6 +243,17 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 		Description: "Replace the text of a note of the diary.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
 	}, observed("update_note", handlers.renote))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "set_day_complete",
+		Description: "Mark a day of the diary as complete, or as not complete.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive, IdempotentHint: true},
+	}, observed("set_day_complete", handlers.complete))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "copy_day",
+		Description: "Add a day's entries to another day of the diary. " +
+			"What that day already has stays: copying twice logs everything twice.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
+	}, observed("copy_day", handlers.copy))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "remove_entries",
 		Description: "Remove entries of any kind from a day of the diary: all of those named, or none.",
@@ -543,6 +574,44 @@ func (a account) renote(
 	}
 
 	return nil, done{Date: date.String(), Entries: []string{input.EntryID}}, nil
+}
+
+func (a account) complete(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input completed,
+) (*mcp.CallToolResult, completion, error) {
+	date, err := a.day(ctx, input.Date)
+	if err != nil {
+		return nil, completion{}, err
+	}
+
+	if err = a.client.Complete(ctx, date, input.Complete); err != nil {
+		return nil, completion{}, fmt.Errorf("marking %s: %w", date, err)
+	}
+
+	return nil, completion{Date: date.String(), Complete: input.Complete}, nil
+}
+
+func (a account) copy(ctx context.Context, _ *mcp.CallToolRequest, input copied) (*mcp.CallToolResult, copying, error) {
+	onto, err := a.day(ctx, input.To)
+	if err != nil {
+		return nil, copying{}, err
+	}
+
+	from := onto.Add(-1)
+
+	if input.From != "" {
+		if from, err = cronometer.ParseDay(input.From); err != nil {
+			return nil, copying{}, fmt.Errorf("from: %w", err)
+		}
+	}
+
+	if err = a.client.Copy(ctx, from, onto); err != nil {
+		return nil, copying{}, fmt.Errorf("copying %s onto %s: %w", from, onto, err)
+	}
+
+	return nil, copying{From: from.String(), To: onto.String()}, nil
 }
 
 func (a account) update(ctx context.Context, _ *mcp.CallToolRequest, input updated) (*mcp.CallToolResult, done, error) {

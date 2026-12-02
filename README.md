@@ -21,6 +21,8 @@ publish that API, and nothing here was checked against Cronometer's servers:
 | `update_entry` | Change a food entry's amount or measure, or move it to another diary group. |
 | `add_note` | Write a note in a day of the diary. |
 | `update_note` | Replace the text of a note of the diary. |
+| `set_day_complete` | Mark a day of the diary as complete, or as not complete. |
+| `copy_day` | Add a day's entries to another day of the diary. What that day already has stays: copying twice logs everything twice. |
 | `remove_entries` | Remove entries of any kind from a day of the diary: all of those named, or none. |
 
 Exercises and biometrics are listed by `diary` and removed by

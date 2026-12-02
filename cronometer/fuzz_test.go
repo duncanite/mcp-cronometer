@@ -89,6 +89,8 @@ func FuzzAnswer(f *testing.F) {
 				return err
 			},
 			"ChangeNote": func() error { return client.ChangeNote(t.Context(), today, "1", "x") },
+			"Complete":   func() error { return client.Complete(t.Context(), today, true) },
+			"Copy":       func() error { return client.Copy(t.Context(), today.Add(-1), today) },
 		} {
 			if err := call(); err != nil && !classed(err) {
 				t.Fatalf("%s, HTTP %d %q: %v", name, status, answer, err)

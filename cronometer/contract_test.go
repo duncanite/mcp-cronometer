@@ -906,6 +906,76 @@ func TestRemoveKinds(t *testing.T) {
 	}
 }
 
+// TestComplete: a day is marked complete, or not, by the rule's body.
+func TestComplete(t *testing.T) {
+	t.Parallel()
+
+	client, api := connected(t)
+
+	for _, complete := range []bool{true, false} {
+		if err := client.Complete(t.Context(), day(t, march7), complete); err != nil {
+			t.Fatal(err)
+		}
+
+		requests := api.Requests()
+
+		sent := body(t, requests[len(requests)-1])
+		if sent["day"] != march7Wire || sent["complete"] != complete || api.Completed[march7Wire] != complete {
+			t.Fatalf("marked %t: sent %v, the API has %v", complete, sent, api.Completed)
+		}
+	}
+
+	if err := client.Complete(t.Context(), cronometer.Day{}, true); !errors.Is(err, cronometer.ErrArgument) {
+		t.Fatalf("no day: %v", err)
+	}
+}
+
+// TestCopy: a day's entries are added to another, every group of it, and
+// what that day has stays; a day is not copied onto itself.
+func TestCopy(t *testing.T) {
+	t.Parallel()
+
+	client, api := connected(t)
+
+	api.Log("2026-3-6", oats(1, 40))
+	api.Log("2026-3-6", map[string]any{"type": "Note", "text": "copied"})
+	kept := api.Log(march7Wire, oats(2, 10))
+
+	if err := client.Copy(t.Context(), day(t, "2026-03-06"), day(t, march7)); err != nil {
+		t.Fatal(err)
+	}
+
+	requests := api.Requests()
+
+	sent := body(t, requests[len(requests)-1])
+	if group, has := sent["diaryGroupNumber"]; sent["from"] != "2026-3-6" || sent["to"] != march7Wire || !has ||
+		group != nil {
+		t.Fatalf("sent %v", sent)
+	}
+
+	onto := api.Entries(march7Wire)
+	if len(onto) != 3 || onto[0]["servingId"] != json.Number(kept) || onto[1]["grams"] != float64(40) ||
+		onto[2]["text"] != "copied" || len(api.Entries("2026-3-6")) != 2 {
+		t.Fatalf("the day copied onto: %v", onto)
+	}
+
+	made := len(api.Requests())
+
+	for name, days := range map[string][2]cronometer.Day{
+		"onto itself": {day(t, march7), day(t, march7)},
+		"from no day": {{}, day(t, march7)},
+		"onto no day": {day(t, march7), {}},
+	} {
+		if err := client.Copy(t.Context(), days[0], days[1]); !errors.Is(err, cronometer.ErrArgument) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	if got := len(api.Requests()); got != made {
+		t.Fatalf("%d requests for copies that cannot be made", got-made)
+	}
+}
+
 // TestNutrition: what the day's servings hold of each nutrient the account
 // tracks, named from the catalogue; a day with no serving holds nothing,
 // and Cronometer is not asked to score it.

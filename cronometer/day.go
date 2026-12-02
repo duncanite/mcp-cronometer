@@ -33,6 +33,12 @@ func dayOf(at time.Time) Day {
 // String writes the day as ParseDay reads it.
 func (d Day) String() string { return fmt.Sprintf("%04d-%02d-%02d", d.year, d.month, d.day) }
 
+// Add is the day that many days after d, or before it when days is
+// negative.
+func (d Day) Add(days int) Day {
+	return dayOf(time.Date(d.year, d.month, d.day+days, 0, 0, 0, 0, time.UTC))
+}
+
 // IsZero is whether d is no day.
 func (d Day) IsZero() bool { return d == Day{} }
 

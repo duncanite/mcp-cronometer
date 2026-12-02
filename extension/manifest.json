@@ -61,6 +61,14 @@
       "description": "Replace the text of a note of the diary."
     },
     {
+      "name": "set_day_complete",
+      "description": "Mark a day of the diary as complete, or as not complete."
+    },
+    {
+      "name": "copy_day",
+      "description": "Add a day's entries to another day of the diary. What that day already has stays: copying twice logs everything twice."
+    },
+    {
       "name": "remove_entries",
       "description": "Remove entries of any kind from a day of the diary: all of those named, or none."
     }

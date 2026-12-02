@@ -560,6 +560,36 @@ func (d *diaryAnswer) end(group int) int64 {
 	return int64(group)<<groupShift | (last + 1)
 }
 
+// Complete marks a day of the diary as complete, or as not.
+func (c *Client) Complete(ctx context.Context, day Day, complete bool) error {
+	if day.IsZero() {
+		return fmt.Errorf("%w: no day", ErrArgument)
+	}
+
+	return c.call(ctx, "/api/v2/set_complete", firstRevision, map[string]any{
+		"day":      day.wire(),
+		"complete": complete,
+	}, nil)
+}
+
+// Copy adds to a day the entries of another. What the day already has
+// stays: a copy made twice is there twice.
+func (c *Client) Copy(ctx context.Context, from, onto Day) error {
+	switch {
+	case from.IsZero() || onto.IsZero():
+		return fmt.Errorf("%w: no day", ErrArgument)
+	case from == onto:
+		return fmt.Errorf("%w: %s copied onto itself", ErrArgument, from)
+	}
+
+	return c.call(ctx, "/api/v2/copy", firstRevision, map[string]any{
+		"from": from.wire(),
+		"to":   onto.wire(),
+		// Every group of the day, not one.
+		"diaryGroupNumber": nil,
+	}, nil)
+}
+
 // Remove removes entries of that day, of any kind, all of them or none: a
 // name that is no entry of the day is ErrArgument, and nothing is removed.
 func (c *Client) Remove(ctx context.Context, day Day, refs ...Ref) error {
