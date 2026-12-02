@@ -976,6 +976,54 @@ func TestCopy(t *testing.T) {
 	}
 }
 
+// TestRecent: the foods Cronometer remembers the account logging, the
+// latest first where the route gives the oldest first, each with the
+// serving remembered, read as a diary entry's is.
+func TestRecent(t *testing.T) {
+	t.Parallel()
+
+	client, api := connected(t)
+
+	if foods, err := client.Recent(t.Context()); err != nil || len(foods) != 0 {
+		t.Fatalf("an account that logged nothing: %v %v", foods, err)
+	}
+
+	api.Recent = []cronometertest.Remembered{
+		{FoodID: cronometertest.OatsID, MeasureID: cronometertest.OatsCupID, Grams: 80, Count: 5},
+		{FoodID: cronometertest.StewID, MeasureID: cronometertest.StewServingID, Grams: 1.5, Count: 9},
+		// A measure the food no longer has: read by the food's default one.
+		{FoodID: cronometertest.StewID, MeasureID: 99, Grams: 2, Count: 1},
+	}
+
+	foods, err := client.Recent(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []cronometer.Remembered{
+		{
+			FoodID:    cronometertest.StewID,
+			Name:      "Lentil stew",
+			Source:    "Custom",
+			Count:     1,
+			MeasureID: 99,
+			Amount:    2,
+			Servings:  true,
+		},
+		{
+			FoodID: cronometertest.StewID, Name: "Lentil stew", Source: "Custom", Count: 9,
+			MeasureID: cronometertest.StewServingID, Measure: "serving", Amount: 1.5, Servings: true,
+		},
+		{
+			FoodID: cronometertest.OatsID, Name: "Rolled oats", Source: "NCCDB", Count: 5,
+			MeasureID: cronometertest.OatsCupID, Measure: "cup", Amount: 80,
+		},
+	}
+	if fmt.Sprint(foods) != fmt.Sprint(want) {
+		t.Fatalf("foods: %+v, want %+v", foods, want)
+	}
+}
+
 // TestNutrition: what the day's servings hold of each nutrient the account
 // tracks, named from the catalogue; a day with no serving holds nothing,
 // and Cronometer is not asked to score it.

@@ -68,6 +68,7 @@ func FuzzAnswer(f *testing.F) {
 		200,
 		[]byte(`{"id":1,"sessionKey":"k","metrics":[{"id":1,"units":[7]}],"data":[{"day":"2026-02-30"},{"day":1}]}`),
 	)
+	f.Add(200, []byte(`{"id":1,"sessionKey":"k","servings":[{"count":"x"},{"food":{"measures":[1]},"serving":7}]}`))
 	f.Add(401, []byte(``))
 	f.Add(200, []byte(`[]`))
 	f.Add(204, []byte(`{"id":"1","sessionKey":7}`))
@@ -121,6 +122,11 @@ func FuzzAnswer(f *testing.F) {
 			},
 			"AddBiometric": func() error {
 				_, err := client.AddBiometric(t.Context(), cronometer.Biometric{Day: today})
+
+				return err
+			},
+			"Recent": func() error {
+				_, err := client.Recent(t.Context())
 
 				return err
 			},

@@ -112,6 +112,15 @@ type Activity struct {
 	Name string `json:"name"`
 }
 
+// Remembered is a food the API remembers the account logging: the serving
+// of it, and how the food ranks.
+type Remembered struct {
+	FoodID    int64
+	MeasureID int64
+	Grams     float64
+	Count     int64
+}
+
 // Food is a food the API knows. Its nutrients are for 100 grams, or for
 // one serving under a measure of type Recipe.
 type Food struct {
@@ -153,6 +162,9 @@ type API struct {
 	// Older is the older of the API's two catalogues of activities, in the
 	// order it gives them.
 	Older []Activity
+	// Recent is the foods the API remembers the account logging, in the
+	// order it gives them: the oldest first.
+	Recent []Remembered
 	// Completed is the days marked complete, written as the API writes them.
 	Completed map[string]bool
 
@@ -428,6 +440,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		"/api/v2/get_metrics":           a.getMetrics,
 		"/api/v2/get_biometrics":        a.getBiometrics,
 		"/api/v2/add_biometric":         a.addBiometric,
+		"/api/v2/get_recent_foods":      a.getRecentFoods,
 		"/api/v2/copy":                  a.copyDay,
 	}[r.URL.Path]
 	if !known {
@@ -595,21 +608,48 @@ func (a *API) getFoods(body map[string]any) map[string]any {
 			continue
 		}
 
-		nutrients := []map[string]any{}
-
-		for _, nutrient := range []int64{Energy, Protein, Carbs, Fat, Fiber} {
-			if amount, has := food.Nutrients[nutrient]; has {
-				nutrients = append(nutrients, map[string]any{"id": nutrient, "amount": amount})
-			}
-		}
-
-		foods = append(foods, map[string]any{
-			"id": food.ID, "name": food.Name, "source": food.Source,
-			"defaultMeasureId": food.DefaultMeasureID, "measures": food.Measures, "nutrients": nutrients,
-		})
+		foods = append(foods, written(food))
 	}
 
 	return map[string]any{"result": resultOK, "foods": foods}
+}
+
+// written is a food as the API writes one.
+func written(food Food) map[string]any {
+	nutrients := []map[string]any{}
+
+	for _, nutrient := range []int64{Energy, Protein, Carbs, Fat, Fiber} {
+		if amount, has := food.Nutrients[nutrient]; has {
+			nutrients = append(nutrients, map[string]any{"id": nutrient, "amount": amount})
+		}
+	}
+
+	return map[string]any{
+		"id": food.ID, "name": food.Name, "source": food.Source,
+		"defaultMeasureId": food.DefaultMeasureID, "measures": food.Measures, "nutrients": nutrients,
+	}
+}
+
+func (a *API) getRecentFoods(map[string]any) map[string]any {
+	rows := []map[string]any{}
+
+	for _, remembered := range a.Recent {
+		food, known := a.Foods[remembered.FoodID]
+		if !known {
+			continue
+		}
+
+		rows = append(rows, map[string]any{
+			"count": remembered.Count,
+			"food":  written(food),
+			"serving": map[string]any{
+				"foodId": remembered.FoodID, "measureId": remembered.MeasureID, "grams": remembered.Grams,
+				"translationId": 0, "day": "2026-03-01", "time": "12:30:00", "order": 131073, "userId": UserID,
+			},
+		})
+	}
+
+	return map[string]any{"result": resultOK, "servings": rows, "messages": []any{}}
 }
 
 func (*API) getNutrients(map[string]any) map[string]any {

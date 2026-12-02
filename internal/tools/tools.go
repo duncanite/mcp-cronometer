@@ -5,6 +5,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -259,6 +260,25 @@ type recorded struct {
 	Date    string `json:"date"`
 }
 
+type within struct {
+	Query string `json:"query,omitempty" jsonschema:"words of a food's name, to list the foods that have them all; every food when left out"`
+}
+
+type usual struct {
+	FoodID    int64   `json:"foodId"`
+	Name      string  `json:"name"`
+	Source    string  `json:"source,omitempty"`
+	MeasureID int64   `json:"measureId"         jsonschema:"the measure of the serving the account last chose of it"`
+	Measure   string  `json:"measure,omitempty"`
+	Amount    float64 `json:"amount"            jsonschema:"that serving, as add_entry takes an amount"`
+	Unit      string  `json:"unit"              jsonschema:"what amount counts: g or servings"`
+	Rank      int64   `json:"rank"              jsonschema:"orders the foods by how often they are logged; no number of entries"`
+}
+
+type usuals struct {
+	Foods []usual `json:"foods" jsonschema:"at most some fifty: the list is Cronometer's, and is no history of the diary"`
+}
+
 type removed struct {
 	EntryIDs []string `json:"entryIds"       jsonschema:"the entries, by their entryId in diary"`
 	Date     string   `json:"date,omitempty" jsonschema:"the day the entries are on, YYYY-MM-DD; today when left out"`
@@ -295,6 +315,16 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 		Description: "Search Cronometer's foods, the account's own among them, best match first.",
 		Annotations: reads,
 	}, observed("search_foods", handlers.search))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "recent_foods",
+		Description: "The foods the account logged lately, the latest first, each with the serving last chosen of it.",
+		Annotations: reads,
+	}, observed("recent_foods", handlers.recent))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "frequent_foods",
+		Description: "The foods the account logs most often, the most often first, each with the serving last chosen of it.",
+		Annotations: reads,
+	}, observed("frequent_foods", handlers.frequent))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "food",
 		Description: "A food's measures and nutrients.",
@@ -544,6 +574,56 @@ func (a account) search(ctx context.Context, _ *mcp.CallToolRequest, input query
 	for _, one := range found {
 		out.Foods = append(out.Foods, hit{
 			FoodID: one.ID, Name: one.Name, Source: one.Source, MeasureID: one.MeasureID, Measure: one.Measure,
+		})
+	}
+
+	return nil, out, nil
+}
+
+func (a account) recent(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input within,
+) (*mcp.CallToolResult, usuals, error) {
+	return a.remembered(ctx, input, false)
+}
+
+func (a account) frequent(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input within,
+) (*mcp.CallToolResult, usuals, error) {
+	return a.remembered(ctx, input, true)
+}
+
+// remembered is the foods Cronometer remembers the account logging, the
+// latest first, or the most often logged first: those that rank the same
+// stay the latest first.
+func (a account) remembered(ctx context.Context, input within, byRank bool) (*mcp.CallToolResult, usuals, error) {
+	foods, err := a.client.Recent(ctx)
+	if err != nil {
+		return nil, usuals{}, fmt.Errorf("the foods logged lately: %w", err)
+	}
+
+	if byRank {
+		slices.SortStableFunc(foods, func(one, other cronometer.Remembered) int {
+			return cmp.Compare(other.Count, one.Count)
+		})
+	}
+
+	words := strings.Fields(strings.ToLower(input.Query))
+	out := usuals{Foods: []usual{}}
+
+	for _, food := range foods {
+		name := strings.ToLower(food.Name)
+
+		if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(name, word) }) {
+			continue
+		}
+
+		out.Foods = append(out.Foods, usual{
+			FoodID: food.FoodID, Name: food.Name, Source: food.Source, MeasureID: food.MeasureID,
+			Measure: food.Measure, Amount: round(food.Amount), Unit: unit(food.Servings), Rank: food.Count,
 		})
 	}
 

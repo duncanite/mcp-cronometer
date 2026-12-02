@@ -152,6 +152,7 @@ func TestTools(t *testing.T) {
 		"search_activities": "reads=true destroys=false", "add_exercise": "reads=false destroys=false",
 		"biometric_metrics": "reads=true destroys=false", "biometrics": "reads=true destroys=false",
 		"add_biometric": "reads=false destroys=false",
+		"recent_foods":  "reads=true destroys=false", "frequent_foods": "reads=true destroys=false",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("tools: %v, want %v", got, want)
@@ -484,6 +485,93 @@ func TestBiometrics(t *testing.T) {
 	}
 }
 
+// TestRememberedFoods: recent_foods lists the foods Cronometer remembers,
+// the latest first; frequent_foods the most often logged first, those that
+// rank the same the latest first; both narrow to the words asked.
+func TestRememberedFoods(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+
+	api.Foods[3003] = cronometertest.Food{
+		ID: 3003, Name: "Steel-cut oats", Source: "Custom", DefaultMeasureID: 31,
+		Measures: []cronometertest.Measure{{ID: 31, Name: "bowl", Type: "Weight", Amount: 1, Value: 250}},
+	}
+	// The oldest first, as the API gives them.
+	api.Recent = []cronometertest.Remembered{
+		{FoodID: cronometertest.OatsID, MeasureID: cronometertest.OatsCupID, Grams: 80.004, Count: 5},
+		{FoodID: cronometertest.StewID, MeasureID: cronometertest.StewServingID, Grams: 1.5, Count: 9},
+		{FoodID: 3003, MeasureID: 31, Grams: 250, Count: 5},
+	}
+
+	const (
+		steel = "map[amount:250 foodId:3003 measure:bowl measureId:31 name:Steel-cut oats rank:5 source:Custom unit:g]"
+		stew  = "map[amount:1.5 foodId:2002 measure:serving measureId:21 name:Lentil stew rank:9 source:Custom " +
+			"unit:servings]"
+		rolled = "map[amount:80 foodId:1001 measure:cup measureId:12 name:Rolled oats rank:5 source:NCCDB unit:g]"
+	)
+
+	for _, asked := range []struct {
+		tool  string
+		query map[string]any
+		want  []string
+	}{
+		{"recent_foods", map[string]any{}, []string{steel, stew, rolled}},
+		{"frequent_foods", map[string]any{}, []string{stew, steel, rolled}},
+		{"recent_foods", map[string]any{"query": "OATS"}, []string{steel, rolled}},
+		{"frequent_foods", map[string]any{"query": "oats rolled"}, []string{rolled}},
+		{"recent_foods", map[string]any{"query": "rice"}, []string{}},
+	} {
+		listed, refusal := call(t, session, asked.tool, asked.query)
+		if refusal != "" || fmt.Sprint(listed["foods"]) != fmt.Sprint(asked.want) {
+			t.Errorf("%s %v: %v %s, want %v", asked.tool, asked.query, listed["foods"], refusal, asked.want)
+		}
+	}
+}
+
+// TestFrequentFoodsTies: among many foods, those that rank the same are
+// listed the latest first.
+func TestFrequentFoodsTies(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+
+	const foods = 60
+
+	for number := range foods {
+		id := int64(5000 + number)
+		api.Foods[id] = cronometertest.Food{
+			ID: id, Name: fmt.Sprintf("Food %02d", number), DefaultMeasureID: 1,
+			Measures: []cronometertest.Measure{{ID: 1, Name: "g", Type: "Weight", Amount: 1, Value: 1}},
+		}
+		// Three ranks, in turn; the oldest first.
+		api.Recent = append(api.Recent, cronometertest.Remembered{
+			FoodID: id, MeasureID: 1, Grams: 1, Count: int64(number % 3),
+		})
+	}
+
+	listed, refusal := call(t, session, "frequent_foods", map[string]any{})
+	if refusal != "" {
+		t.Fatal(refusal)
+	}
+
+	var want []string
+
+	for rank := 2; rank >= 0; rank-- {
+		for number := foods - 1; number >= 0; number-- {
+			if number%3 == rank {
+				want = append(want, fmt.Sprintf("Food %02d", number))
+			}
+		}
+	}
+
+	for index, name := range want {
+		if got := item(t, listed, "foods", index)["name"]; got != name {
+			t.Fatalf("food %d is %v, want %s", index, got, name)
+		}
+	}
+}
+
 // TestToday: a tool given no date answers for today in the account's time
 // zone, which is not the machine's, and logs at the time it is there.
 func TestToday(t *testing.T) {
@@ -569,6 +657,9 @@ func TestLogs(t *testing.T) {
 
 	session, api := served(t)
 	api.Prefs = map[string]any{"DG02": "Elevenses", "weightInKG": 83.5}
+	api.Recent = []cronometertest.Remembered{
+		{FoodID: cronometertest.OatsID, MeasureID: cronometertest.OatsCupID, Grams: 80, Count: 5},
+	}
 	logged := api.Log(march7Wire, map[string]any{
 		"foodId": cronometertest.OatsID, "measureId": cronometertest.OatsGramID, "grams": 40, "order": 1<<16 | 1,
 	})
@@ -638,6 +729,8 @@ func TestLogs(t *testing.T) {
 		{"biometrics", map[string]any{
 			"metricId": cronometertest.WeightID, "unitId": 1, "from": march7, "to": "2026-03-06",
 		}, "argument"},
+		{"recent_foods", map[string]any{"query": "rolled"}, "ok"},
+		{"frequent_foods", map[string]any{}, "ok"},
 	}
 
 	called := map[string]bool{}

@@ -16,6 +16,8 @@ publish that API, and nothing here was checked against Cronometer's servers:
 | `diary` | A day of the diary: its entries with what each holds, the diary groups, and the day's energy. |
 | `nutrition` | What was consumed on a day of every nutrient the account tracks. |
 | `search_foods` | Search Cronometer's foods, the account's own among them, best match first. |
+| `recent_foods` | The foods the account logged lately, the latest first, each with the serving last chosen of it. |
+| `frequent_foods` | The foods the account logs most often, the most often first, each with the serving last chosen of it. |
 | `food` | A food's measures and nutrients. |
 | `add_entry` | Log an amount of a food in the diary. |
 | `update_entry` | Change a food entry's amount or measure, or move it to another diary group. |

@@ -41,6 +41,14 @@
       "description": "Search Cronometer's foods, the account's own among them, best match first."
     },
     {
+      "name": "recent_foods",
+      "description": "The foods the account logged lately, the latest first, each with the serving last chosen of it."
+    },
+    {
+      "name": "frequent_foods",
+      "description": "The foods the account logs most often, the most often first, each with the serving last chosen of it."
+    },
+    {
       "name": "food",
       "description": "A food's measures and nutrients."
     },

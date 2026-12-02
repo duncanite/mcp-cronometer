@@ -36,6 +36,7 @@ that is not the application, with no notice.
 | A failure may come under HTTP 200, as `result` "FAIL" with an `error`. A session the API no longer knows is `error` "Token Authorization failed". | `client.py` 486-494, `test_client.py` 19-20 |
 | A day is written with no leading zero, `2026-1-2`; a time likewise, `8:5:0`. | `client.py` 623-629, 1664 |
 | `find_food` takes `query`, `tab` "ALL", `sources` ["All"] and a `config`; its answer has `foods`, each with `id`, `name`, `source`, `measureId`, `measureDisplayName`. | `client.py` 635-655, `server.py` 878-890 |
+| `get_recent_foods` answers `servings`, the foods the account logged lately, the oldest first, each a `count` that ranks how often it is logged, the `food` whole, and the `serving` last chosen of it, with `measureId` and `grams`. The list has been seen to hold fifty foods at most; it takes no dates and no page. | `client.py` 657-678, `test_recent_foods.py` 14-47, `server.py` 803-826 |
 | `get_foods` takes `ids`; its answer has `foods`, each with `id`, `name`, `source`, `defaultMeasureId`, `measures` (`id`, `name`, `type`, `amount`, `value`) and `nutrients` (`id`, `amount`). | `client.py` 700-716, 2312-2333 |
 | A food's nutrients are for 100 grams. Under a measure of type "Recipe" they are for one serving, and a diary entry's `grams` is then a number of servings. | `client.py` 2341-2351 |
 | `get_nutrients` takes a `day`; its answer has `nutrients`, the account's catalogue: `id`, `name`, `unit`, `category`. Energy is 208, protein 203, carbohydrates 205, fat 204. | `client.py` 2118-2139, 73-88 |
