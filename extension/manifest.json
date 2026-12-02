@@ -1,0 +1,87 @@
+{
+  "manifest_version": "0.3",
+  "name": "mcp-cronometer",
+  "display_name": "Cronometer",
+  "version": "0.0.0",
+  "description": "Read and keep a Cronometer food diary.",
+  "long_description": "Gives Claude one person's Cronometer account: the food diary, Cronometer's food database, and what was consumed of each nutrient. It talks to the API Cronometer's mobile application uses, which Cronometer does not publish.",
+  "author": {
+    "name": "Duncanite",
+    "url": "https://github.com/duncanite"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/duncanite/mcp-cronometer"
+  },
+  "license": "MIT",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/mcp-cronometer",
+    "mcp_config": {
+      "command": "${__dirname}/server/mcp-cronometer",
+      "args": [],
+      "env": {
+        "CRONOMETER_EMAIL": "${user_config.email}",
+        "CRONOMETER_PASSWORD": "${user_config.password}",
+        "MCP_CRONOMETER_OTLP_ENDPOINT": "${user_config.telemetry_endpoint}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "diary",
+      "description": "A day of the diary: its entries with what each holds, the diary groups, and the day's energy."
+    },
+    {
+      "name": "nutrition",
+      "description": "What was consumed on a day of every nutrient the account tracks."
+    },
+    {
+      "name": "search_foods",
+      "description": "Search Cronometer's foods, the account's own among them, best match first."
+    },
+    {
+      "name": "food",
+      "description": "A food's measures and nutrients."
+    },
+    {
+      "name": "add_entry",
+      "description": "Log an amount of a food in the diary."
+    },
+    {
+      "name": "update_entry",
+      "description": "Change a food entry's amount or measure, or move it to another diary group."
+    },
+    {
+      "name": "remove_entries",
+      "description": "Remove food entries from a day of the diary: all of those named, or none."
+    }
+  ],
+  "user_config": {
+    "email": {
+      "type": "string",
+      "title": "Cronometer email",
+      "description": "The email of the Cronometer account.",
+      "required": true
+    },
+    "password": {
+      "type": "string",
+      "title": "Cronometer password",
+      "description": "The account's password. An account with two-factor authentication on is not supported.",
+      "sensitive": true,
+      "required": true
+    },
+    "telemetry_endpoint": {
+      "type": "string",
+      "title": "Telemetry endpoint",
+      "description": "Optional. The https URL of an OTLP/HTTP receiver for the server's logs and crash reports: which tool was called and how the call ended, nothing of the account's data.",
+      "default": "",
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "darwin"
+    ]
+  }
+}

@@ -1,8 +1,63 @@
 # mcp-cronometer
 
 A [Model Context Protocol](https://modelcontextprotocol.io/) server for the
-[Cronometer](https://cronometer.com/) nutrition tracker. The repository holds
-its tooling so far, and no server yet.
+[Cronometer](https://cronometer.com/) nutrition tracker: it gives Claude one
+person's food diary, Cronometer's food database, and what they consumed of
+each nutrient.
+
+It talks to the API Cronometer's mobile application uses. Cronometer does not
+publish that API, and nothing here was checked against Cronometer's servers:
+[docs/design.md](docs/design.md) says where each rule comes from.
+
+## The tools
+
+| Tool | Does |
+|---|---|
+| `diary` | A day of the diary: its entries with what each holds, the diary groups, and the day's energy. |
+| `nutrition` | What was consumed on a day of every nutrient the account tracks. |
+| `search_foods` | Search Cronometer's foods, the account's own among them, best match first. |
+| `food` | A food's measures and nutrients. |
+| `add_entry` | Log an amount of a food in the diary. |
+| `update_entry` | Change a food entry's amount or measure, or move it to another diary group. |
+| `remove_entries` | Remove food entries from a day of the diary: all of those named, or none. |
+
+Exercises, notes and biometrics are listed by `diary` and changed by no tool.
+
+## Installing it in Claude Desktop
+
+The server is a Claude Desktop extension for macOS, one `.mcpb` file a user.
+On the Mac it is for:
+
+```
+just package
+```
+
+writes `.build/mcp-cronometer.mcpb`, which holds the server built for that
+Mac's processor. Opening the file with Claude Desktop installs it and asks
+for:
+
+- the account's **email** and **password**. Claude Desktop keeps the
+  password in the system keychain and hands both to the server each time it
+  starts it. The server keeps them in memory, logs in at the first tool call,
+  and writes nothing to disk;
+- optionally, a **telemetry endpoint**: the https URL of an OTLP/HTTP
+  receiver for the server's logs and crash reports. They say which tool was
+  called, how the call ended and how long it took, and nothing of the
+  account's data. With none, nothing is sent. With one, the server runs as
+  two processes, the second there to report a crash of the first, and both
+  have the email and the password in their environment for as long as the
+  server runs.
+
+An account with two-factor authentication on is not supported: the server
+logs in unattended, and would have to hold the secret the codes are made
+from.
+
+## Running it without Claude Desktop
+
+`mcp-cronometer` serves MCP on its standard input and output. The account is
+`CRONOMETER_EMAIL` and `CRONOMETER_PASSWORD` in its environment, and the
+telemetry endpoint `MCP_CRONOMETER_OTLP_ENDPOINT`. Its logs go to standard
+error.
 
 ## Developing
 

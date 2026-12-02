@@ -1,0 +1,634 @@
+// Package cronometertest is Cronometer's mobile API for tests: an HTTP
+// server answering the routes this module calls, in the shapes
+// docs/design.md gives, over a state the test fills in. It records what
+// arrived. None of it was checked against Cronometer's servers.
+package cronometertest
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// The account a new API accepts.
+const (
+	Email    = "owner@example.com"
+	Password = "a password"
+	UserID   = 4242
+	// Zone is the account's time zone.
+	Zone = "Pacific/Auckland"
+)
+
+// The foods a new API holds: one counted in grams, one in servings.
+const (
+	OatsID        = 1001
+	OatsGramID    = 11
+	OatsCupID     = 12
+	StewID        = 2002
+	StewServingID = 21
+)
+
+// The nutrients of a new API's catalogue.
+const (
+	Energy  = 208
+	Protein = 203
+	Carbs   = 205
+	Fat     = 204
+	Fiber   = 291
+)
+
+const (
+	maxBody      = 1 << 20
+	resultOK     = "SUCCESS"
+	groupShift   = 16
+	percent      = 100
+	recipe       = "Recipe"
+	kindServing  = "Serving"
+	energyTarget = 2000
+	// firstServing is past what a float64 holds exactly, as an id may be.
+	firstServing = 9007199254740993
+)
+
+// Request is one request as it arrived.
+type Request struct {
+	Method string
+	Path   string
+	Header http.Header
+	// Body is the body as sent.
+	Body []byte
+}
+
+// Measure is one measure of a Food.
+type Measure struct {
+	ID     int64   `json:"id"`
+	Name   string  `json:"name"`
+	Type   string  `json:"type"`
+	Amount float64 `json:"amount"`
+	Value  float64 `json:"value"`
+}
+
+// Food is a food the API knows. Its nutrients are for 100 grams, or for
+// one serving under a measure of type Recipe.
+type Food struct {
+	ID               int64
+	Name             string
+	Source           string
+	DefaultMeasureID int64
+	Measures         []Measure
+	Nutrients        map[int64]float64
+}
+
+// API is the fake. A test sets its exported fields between requests; the
+// server holds its own lock around them.
+type API struct {
+	*httptest.Server
+
+	mu sync.Mutex
+	// Zone is the account's time zone as the login route gives it; empty is
+	// an account that has none.
+	Zone string
+	// SecondFactor is whether the account asks for a second factor.
+	SecondFactor bool
+	// Foods is the foods the API knows, by id.
+	Foods map[int64]Food
+	// Prefs is the account's preferences, the groups' names among them.
+	Prefs map[string]any
+	// KeepOnRemove has the removal route answer a success and remove
+	// nothing.
+	KeepOnRemove bool
+	// Status, when it is not zero, is the status every route answers with.
+	Status int
+	// EditAnswers, when it is not empty, is the id the route that changes a
+	// serving answers with, in place of the serving's.
+	EditAnswers string
+
+	token string
+	// forgetAt is the method whose next request the session is forgotten
+	// before.
+	forgetAt string
+	// refuseOnce is the status the next request that is no login is
+	// answered with, once.
+	refuseOnce int
+	// redirects is where the requests of a method are sent on to.
+	redirects map[string]string
+	logins    int
+	next      int64
+	days      map[string][]map[string]any
+	requests  []Request
+	// zoneWritten is the time zone a login asked the account to take.
+	zoneWritten string
+}
+
+// New is an API started, holding the account, its two foods and an empty
+// diary.
+func New() *API {
+	api := &API{
+		Zone: Zone,
+		Foods: map[int64]Food{
+			OatsID: {
+				ID: OatsID, Name: "Rolled oats", Source: "NCCDB", DefaultMeasureID: OatsCupID,
+				Measures: []Measure{
+					{ID: OatsGramID, Name: "g", Type: "Weight", Amount: 1, Value: 1},
+					{ID: OatsCupID, Name: "cup", Type: "Weight", Amount: 1, Value: 80},
+				},
+				Nutrients: map[int64]float64{Energy: 380, Protein: 13, Carbs: 68, Fat: 6.5, Fiber: 10},
+			},
+			StewID: {
+				ID: StewID, Name: "Lentil stew", Source: "Custom", DefaultMeasureID: StewServingID,
+				Measures:  []Measure{{ID: StewServingID, Name: "serving", Type: recipe, Amount: 1, Value: 1}},
+				Nutrients: map[int64]float64{Energy: 300, Protein: 18, Carbs: 40, Fat: 7},
+			},
+		},
+		Prefs: map[string]any{},
+		next:  firstServing,
+		days:  map[string][]map[string]any{},
+	}
+	api.Server = httptest.NewServer(http.HandlerFunc(api.serve))
+
+	return api
+}
+
+// Requests is every request that arrived, in order.
+func (a *API) Requests() []Request {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return append([]Request(nil), a.requests...)
+}
+
+// Logins is how many times the login route was called.
+func (a *API) Logins() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.logins
+}
+
+// Expire has the API forget the session it gave.
+func (a *API) Expire() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.token = ""
+}
+
+// ExpireBefore has the API forget the session it gave when the next
+// request of that method arrives, before answering it.
+func (a *API) ExpireBefore(method string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.forgetAt = method
+}
+
+// RefuseOnce has the API answer the next request that is no login with
+// that status, once, and keep the session it gave.
+func (a *API) RefuseOnce(status int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.refuseOnce = status
+}
+
+// RedirectTo has the API answer every request of that method with a 307 to
+// the same path at another base URL.
+func (a *API) RedirectTo(method, base string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.redirects == nil {
+		a.redirects = map[string]string{}
+	}
+
+	a.redirects[method] = base
+}
+
+// ZoneWritten is the time zone a login asked the account to take; empty
+// when none did.
+func (a *API) ZoneWritten() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.zoneWritten
+}
+
+// Log puts an entry in the diary of a day, written as the API writes it
+// (2026-1-2), and returns the id it gave a serving.
+func (a *API) Log(day string, entry map[string]any) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.put(day, entry)
+}
+
+// Entries is the diary of a day, written as the API writes it.
+func (a *API) Entries(day string) []map[string]any {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return append([]map[string]any(nil), a.days[day]...)
+}
+
+func (a *API) put(day string, entry map[string]any) string {
+	entry["day"] = day
+
+	if entry["type"] == nil {
+		entry["type"] = kindServing
+	}
+
+	given := ""
+
+	if entry["type"] == kindServing {
+		given = strconv.FormatInt(a.next, 10)
+		entry["servingId"] = json.Number(given)
+		a.next++
+	}
+
+	a.days[day] = append(a.days[day], entry)
+
+	return given
+}
+
+func (a *API) serve(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(io.LimitReader(r.Body, maxBody))
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.requests = append(a.requests, Request{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: raw})
+
+	if a.Status != 0 {
+		w.WriteHeader(a.Status)
+
+		return
+	}
+
+	if a.forgetAt == r.Method {
+		a.token, a.forgetAt = "", ""
+	}
+
+	if base, redirected := a.redirects[r.Method]; redirected {
+		// #nosec G710 -- the fake redirects where its test says: the redirect is the case
+		http.Redirect(w, r, base+r.URL.Path, http.StatusTemporaryRedirect)
+
+		return
+	}
+
+	if a.refuseOnce != 0 && r.URL.Path != "/api/v2/login" {
+		w.WriteHeader(a.refuseOnce)
+		a.refuseOnce = 0
+
+		return
+	}
+
+	body := map[string]any{}
+
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+
+	if decoder.Decode(&body) != nil {
+		w.WriteHeader(http.StatusBadRequest)
+
+		return
+	}
+
+	if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v3/user/") {
+		a.remove(w, r, body)
+
+		return
+	}
+
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+
+		return
+	}
+
+	if r.URL.Path == "/api/v2/login" {
+		a.login(w, body)
+
+		return
+	}
+
+	if auth := field[map[string]any](body, "auth"); a.token == "" || auth["token"] != a.token {
+		answer(w, map[string]any{"result": "FAIL", "error": "Token Authorization failed"})
+
+		return
+	}
+
+	route, known := map[string]func(map[string]any) map[string]any{
+		"/api/v2/find_food":            a.findFood,
+		"/api/v2/get_foods":            a.getFoods,
+		"/api/v2/get_nutrients":        a.getNutrients,
+		"/api/v2/get_profile":          a.getProfile,
+		"/api/v2/get_diary":            a.getDiary,
+		"/api/v2/add_serving":          a.addServing,
+		"/api/v2/edit_serving":         a.editServing,
+		"/api/v2/get_nutrition_scores": a.getScores,
+	}[r.URL.Path]
+	if !known {
+		w.WriteHeader(http.StatusNotFound)
+
+		return
+	}
+
+	answer(w, route(body))
+}
+
+func answer(w http.ResponseWriter, body map[string]any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func refuse(reason string) map[string]any {
+	return map[string]any{"result": "FAIL", "error": reason}
+}
+
+func (a *API) login(w http.ResponseWriter, body map[string]any) {
+	a.logins++
+
+	if zone, written := body["timezone"].(string); written {
+		a.zoneWritten = zone
+	}
+
+	switch {
+	case body["email"] != Email || body["password"] != Password:
+		answer(w, refuse("Invalid email or password"))
+	case a.SecondFactor && body["userCode"] == nil:
+		answer(w, refuse("TOTP_CODE_REQUIRED"))
+	default:
+		a.token = fmt.Sprintf("session-%d", a.logins)
+
+		granted := map[string]any{"result": resultOK, "id": UserID, "sessionKey": a.token, "timezone": nil}
+		if a.Zone != "" {
+			granted["timezone"] = a.Zone
+		}
+
+		answer(w, granted)
+	}
+}
+
+func (a *API) findFood(body map[string]any) map[string]any {
+	query := field[string](body, "query")
+	found := []map[string]any{}
+
+	for _, id := range []int64{OatsID, StewID} {
+		food, ok := a.Foods[id]
+		if !ok || !strings.Contains(strings.ToLower(food.Name), strings.ToLower(query)) {
+			continue
+		}
+
+		found = append(found, map[string]any{
+			"id": food.ID, "name": food.Name, "source": food.Source,
+			"measureId": food.DefaultMeasureID, "measureDisplayName": food.Measures[0].Name,
+		})
+	}
+
+	return map[string]any{"result": resultOK, "foods": found}
+}
+
+func (a *API) getFoods(body map[string]any) map[string]any {
+	ids := field[[]any](body, "ids")
+	foods := []map[string]any{}
+
+	for _, id := range ids {
+		food, ok := a.Foods[integer(id)]
+		if !ok {
+			continue
+		}
+
+		nutrients := []map[string]any{}
+
+		for _, nutrient := range []int64{Energy, Protein, Carbs, Fat, Fiber} {
+			if amount, has := food.Nutrients[nutrient]; has {
+				nutrients = append(nutrients, map[string]any{"id": nutrient, "amount": amount})
+			}
+		}
+
+		foods = append(foods, map[string]any{
+			"id": food.ID, "name": food.Name, "source": food.Source,
+			"defaultMeasureId": food.DefaultMeasureID, "measures": food.Measures, "nutrients": nutrients,
+		})
+	}
+
+	return map[string]any{"result": resultOK, "foods": foods}
+}
+
+func (*API) getNutrients(map[string]any) map[string]any {
+	return map[string]any{"result": resultOK, "nutrients": []map[string]any{
+		{"id": Energy, "name": "Energy", "unit": "kcal", "category": "General"},
+		{"id": Protein, "name": "Protein", "unit": "g", "category": "Protein"},
+		{"id": Carbs, "name": "Carbs", "unit": "g", "category": "Carbohydrates"},
+		{"id": Fat, "name": "Fat", "unit": "g", "category": "Lipids"},
+	}}
+}
+
+func (a *API) getProfile(map[string]any) map[string]any {
+	prefs := []map[string]any{}
+	for key, value := range a.Prefs {
+		prefs = append(prefs, map[string]any{key: value})
+	}
+
+	return map[string]any{"result": resultOK, "prefs": prefs}
+}
+
+func (a *API) getDiary(body map[string]any) map[string]any {
+	entries := a.days[field[string](body, "day")]
+
+	if entries == nil {
+		entries = []map[string]any{}
+	}
+
+	return map[string]any{
+		"result": resultOK,
+		"diary":  entries,
+		"summary": map[string]any{
+			"macros":   map[string]any{"energy": energyTarget},
+			"consumed": map[string]any{"total": a.consumed(entries)[Energy]},
+		},
+	}
+}
+
+func (a *API) addServing(body map[string]any) map[string]any {
+	serving := field[map[string]any](body, "serving")
+	day := field[string](serving, "day")
+
+	if _, known := a.Foods[integer(serving["foodId"])]; !known {
+		return refuse("No such food")
+	}
+
+	return map[string]any{"result": resultOK, "id": json.Number(a.put(day, serving))}
+}
+
+func (a *API) editServing(body map[string]any) map[string]any {
+	serving := field[map[string]any](body, "serving")
+	day := field[string](serving, "day")
+
+	for i, entry := range a.days[day] {
+		if entry["servingId"] == serving["servingId"] && entry["servingId"] != nil {
+			a.days[day][i] = serving
+
+			if a.EditAnswers != "" {
+				return map[string]any{"result": resultOK, "id": json.Number(a.EditAnswers)}
+			}
+
+			return map[string]any{"result": resultOK, "id": serving["servingId"]}
+		}
+	}
+
+	return refuse("No such serving")
+}
+
+func (a *API) getScores(body map[string]any) map[string]any {
+	ids := field[[]any](body, "servingIds")
+	scored := []map[string]any{}
+
+	for _, entries := range a.days {
+		for _, entry := range entries {
+			for _, id := range ids {
+				if entry["servingId"] == id {
+					scored = append(scored, entry)
+				}
+			}
+		}
+	}
+
+	components := []map[string]any{}
+
+	consumed := a.consumed(scored)
+	for _, nutrient := range []int64{Energy, Protein, Carbs, Fat, Fiber} {
+		if amount, has := consumed[nutrient]; has {
+			components = append(components, map[string]any{"nutrientId": nutrient, "amount": amount})
+		}
+	}
+
+	return map[string]any{"result": resultOK, "scores": []map[string]any{
+		{"title": "Vitamins", "components": []map[string]any{}},
+		{"title": "All Targets", "components": components},
+	}}
+}
+
+// consumed is what the servings among entries hold, by nutrient.
+func (a *API) consumed(entries []map[string]any) map[int64]float64 {
+	total := map[int64]float64{}
+
+	for _, entry := range entries {
+		food, ok := a.Foods[integer(entry["foodId"])]
+		if !ok || entry["type"] != kindServing {
+			continue
+		}
+
+		grams := float(entry["grams"])
+		scale := grams / percent
+
+		for _, measure := range food.Measures {
+			if measure.ID == integer(entry["measureId"]) && measure.Type == recipe {
+				scale = grams
+			}
+		}
+
+		for nutrient, amount := range food.Nutrients {
+			total[nutrient] += amount * scale
+		}
+	}
+
+	return total
+}
+
+// remove is the second protocol's one route: the session in a header, the
+// entries whole in the body, and an entry's meta as text.
+func (a *API) remove(w http.ResponseWriter, r *http.Request, body map[string]any) {
+	if a.token == "" || r.Header.Get("X-Crono-Session") != a.token {
+		w.WriteHeader(http.StatusUnauthorized)
+
+		return
+	}
+
+	if r.URL.Path != fmt.Sprintf("/api/v3/user/%d/diary-entries", UserID) {
+		w.WriteHeader(http.StatusNotFound)
+
+		return
+	}
+
+	for _, given := range field[[]any](body, "diaryEntries") {
+		entry, isObject := given.(map[string]any)
+		_, isText := entry["meta"].(string)
+
+		if !isObject || entry["meta"] != nil && !isText {
+			http.Error(w, "Not able to deserialize data provided", http.StatusBadRequest)
+
+			return
+		}
+
+		day := field[string](entry, "day")
+
+		if a.KeepOnRemove {
+			continue
+		}
+
+		kept := a.days[day][:0:0]
+
+		for _, logged := range a.days[day] {
+			if logged["servingId"] != entry["servingId"] {
+				kept = append(kept, logged)
+			}
+		}
+
+		a.days[day] = kept
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// field is the field of a decoded body when it is a T, and T's zero value
+// otherwise: the fake reads what it is sent as leniently as it can.
+func field[T any](from map[string]any, key string) T {
+	value, isT := from[key].(T)
+	if !isT {
+		var zero T
+
+		return zero
+	}
+
+	return value
+}
+
+// float is a number of a decoded body, or of an entry a test logged, as a
+// float64; zero for anything else.
+func float(value any) float64 {
+	switch number := value.(type) {
+	case json.Number:
+		n, _ := number.Float64()
+
+		return n
+	case float64:
+		return number
+	case int:
+		return float64(number)
+	}
+
+	return 0
+}
+
+// integer is a number of a decoded body as an int64; zero for anything
+// else.
+func integer(value any) int64 {
+	switch number := value.(type) {
+	case json.Number:
+		n, _ := number.Int64()
+
+		return n
+	case int64:
+		return number
+	case int:
+		return int64(number)
+	}
+
+	return 0
+}
