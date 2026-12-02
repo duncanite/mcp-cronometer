@@ -1,0 +1,74 @@
+# Design
+
+What mcp-cronometer is built on, where each rule of Cronometer's API comes
+from, and what was not verified.
+
+## The source of the contract
+
+Cronometer publishes no API. Its mobile application talks to
+`https://mobile.cronometer.com`, and what is known of that conversation here
+comes from one place: the code and the tests of
+[rwestergren/cronometer-api-mcp](https://github.com/rwestergren/cronometer-api-mcp)
+(MIT), read at commit `8a1c44268bea592c06595bf15414b09a58f45241`. Its authors
+captured the application's traffic and tried the routes against the live API.
+Below, `client.py` and `server.py` are that repository's
+`src/cronometer_api_mcp/` files and `test_client.py` its `tests/` file, at that
+commit.
+
+**Nothing here was checked against Cronometer's servers**, for want of an
+account, but for one thing: the host accepts TLS 1.3 with a classical key
+exchange (X25519) and ends a handshake that offers a post-quantum hybrid
+exchange alone (probed on 2026-12-01 with go-xhttp at its two levels).
+
+The API is not ours and is not documented: it may change, or refuse a client
+that is not the application, with no notice.
+
+## The rules
+
+| Rule | Source |
+|---|---|
+| Two protocols. The first is `POST /api/v2/<route>`, a JSON body labelled `text/plain; charset=utf-8`, the session in the body's `auth` object. The second is REST under `/api/v3/user/<user id>`, the session in an `x-crono-session` header. | `client.py` 234-242, 458-541 |
+| `auth` is `userId`, `token`, `api` 3, `os` "Android", `build` "2807", `flavour` "free"; `userId` and `token` are null at login. The second protocol sends `x-crono-app-os`, `x-crono-app-build-number` and `x-crono-app-version`. | `client.py` 65-70, 431-436, 498-506 |
+| `POST /api/v2/login` takes `email`, `password`, `timezone`, `userCode`, `build`, `device`, `firebaseToken`, `features`, `auth`, `lastSeen`, `config`. Its answer has `id`, `sessionKey` and `timezone`, an IANA name or null. | `client.py` 348-415, 274-281 |
+| A `timezone` that is not null at login is written into the account. | `client.py` 359-367 |
+| An account with two-factor authentication answers `error` "TOTP_CODE_REQUIRED" to a login with no `userCode`. | `client.py` 393-399 |
+| The login route is rate limited per account. | `client.py` 55-57 |
+| A failure may come under HTTP 200, as `result` "FAIL" with an `error`. A session the API no longer knows is `error` "Token Authorization failed". | `client.py` 486-494, `test_client.py` 19-20 |
+| A day is written with no leading zero, `2026-1-2`; a time likewise, `8:5:0`. | `client.py` 623-629, 1664 |
+| `find_food` takes `query`, `tab` "ALL", `sources` ["All"] and a `config`; its answer has `foods`, each with `id`, `name`, `source`, `measureId`, `measureDisplayName`. | `client.py` 635-655, `server.py` 878-890 |
+| `get_foods` takes `ids`; its answer has `foods`, each with `id`, `name`, `source`, `defaultMeasureId`, `measures` (`id`, `name`, `type`, `amount`, `value`) and `nutrients` (`id`, `amount`). | `client.py` 700-716, 2312-2333 |
+| A food's nutrients are for 100 grams. Under a measure of type "Recipe" they are for one serving, and a diary entry's `grams` is then a number of servings. | `client.py` 2341-2351 |
+| `get_nutrients` takes a `day`; its answer has `nutrients`, the account's catalogue: `id`, `name`, `unit`, `category`. Energy is 208, protein 203, carbohydrates 205, fat 204. | `client.py` 2118-2139, 73-88 |
+| `get_diary` takes a `day`; its answer has `diary`, the entries, and `summary`, with the energy target at `macros.energy` and the energy consumed at `consumed.total`. | `client.py` 1920-1934, `server.py` 384-393 |
+| An entry has a `type`: "Serving", "Exercise", "Note" or "Biometric". A serving has `servingId`, `foodId`, `measureId`, `grams` and `order`. | `client.py` 3100-3112, 1669-1682 |
+| An entry's group is `order >> 16`; the low 16 bits order it within the group. | `client.py` 1670, 1770-1779 |
+| The groups' names are the profile preferences `DG01` to `DG08`, group 0 to 7, each with a `DGnnON` that says whether it is shown. `get_profile` gives `prefs` as a list of one-key objects. An account that set none has Uncategorized, Breakfast, Lunch, Dinner, Snacks shown and three more hidden. | `client.py` 2584-2625, 153-162 |
+| `add_serving` takes a `serving` and `config.call_version` 2; its answer has the new serving's `id`. | `client.py` 1669-1697 |
+| `edit_serving` takes the serving whole, as `get_diary` gave it, with what changed; its answer has the serving's `id`. A new `order` moves it. | `client.py` 1708-1786 |
+| `DELETE /api/v3/user/<id>/diary-entries` takes `diaryEntries`, the entries whole, an entry's `meta` as that object's text; it answers 204. It has answered 204 and removed nothing, for an entry not in the shape it expects. | `client.py` 1940-1993, 3115-3130 |
+| `get_nutrition_scores` takes `servingIds`, `startDay` and `endDay` "1900-1-1", `supplements` "true"; its answer has `scores`, and the one titled "All Targets" has a component for every nutrient the account tracks: `nutrientId`, `amount`. | `client.py` 2074-2116, 2162-2191 |
+
+## Decisions
+
+- **The session is never stored.** A program logs in at its first call, and
+  again when Cronometer forgets the session. The proof of concept keeps the
+  session in a file to spare the rate-limited login route across short runs; a
+  server that an application keeps running for a user logs in once a run.
+- **A refused login is final for a `Client`.** The same credentials would be
+  refused again, on a route that is rate limited: nothing more is sent, and
+  every call returns the refusal.
+- **Only the session's own refusal logs in again.** The proof of concept logs
+  in again on any failure answered under HTTP 200; here it is the one `error`
+  the rule names, and HTTP 401 and 403.
+- **No two-factor authentication.** A program that logs in unattended would
+  have to hold the secret the codes are derived from, beside the password.
+- **A day is the account's.** Today is cut by the time zone the login gives,
+  never by the machine's; an account with none has no today, and is asked for
+  its days.
+- **A removal is read back.** The route's 204 is not taken for a removal.
+- **No redirect is followed.** A login's body has the password and a
+  removal's header the session: a redirect is a refusal, whatever client the
+  program gave.
+- **The application's identity is sent as the application sends it**, in one
+  place (`cronometer/cronometer.go`). Which of it the API requires is not
+  known.

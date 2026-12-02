@@ -2,7 +2,8 @@
 
 A [Model Context Protocol](https://modelcontextprotocol.io/) server for the
 [Cronometer](https://cronometer.com/) nutrition tracker. The repository holds
-its tooling so far, and no server yet.
+the client of Cronometer's API so far, `cronometer`, and no server yet:
+[docs/design.md](docs/design.md) says what that client is built on.
 
 ## Developing
 
