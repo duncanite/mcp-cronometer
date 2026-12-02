@@ -77,13 +77,29 @@ that is not the application, with no notice.
   every call returns the refusal.
 - **Only the session's own refusal logs in again.** The proof of concept logs
   in again on any failure answered under HTTP 200; here it is the one `error`
-  the rule names, and HTTP 401 and 403.
+  the rule names, and HTTP 401 and 403, on the route a note is written
+  through as on the others.
 - **No two-factor authentication.** A program that logs in unattended would
   have to hold the secret the codes are derived from, beside the password.
 - **A day is the account's.** Today is cut by the time zone the login gives,
   never by the machine's; an account with none has no today, and is asked for
   its days.
 - **A removal is read back.** The route's 204 is not taken for a removal.
+- **An entry is named by its kind and its id.** Cronometer gives a serving,
+  an exercise, a note and a biometric each an id of its own, and nothing
+  says two kinds never give the same number: an id alone could name two
+  entries of a day. A tool writes a serving's id bare and any other behind
+  its kind (`note:42`).
+- **A diary group is always named.** The proof of concept picks a group by
+  the hour when told none, among groups it expects to be named Breakfast,
+  Lunch, Dinner and Snacks, and fails for an account that named them
+  otherwise. Here a tool that puts an entry in a group is told which.
+- **An exercise's energy is the caller's.** Cronometer works it out from
+  the activity's data, the minutes and the weight; that data is not read
+  here, so the energy is given, and sent as given.
+- **A note takes the account's time zone.** It is stamped with the offset
+  of its own day and time there; an account that has no time zone is sent
+  no note.
 - **No redirect is followed.** A login's body has the password and a
   removal's header the session: a redirect is a refusal, whatever client the
   program gave.

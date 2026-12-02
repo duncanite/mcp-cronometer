@@ -1,4 +1,5 @@
 // Package tools is the MCP tools over one Cronometer account: its diary,
+// with the foods, the exercises, the notes and the biometrics of a day,
 // the foods to log in it, and what it consumed. Add puts them on a server
 // for one cronometer.Client, whatever the server is reached through.
 package tools
@@ -20,9 +21,13 @@ import (
 
 // Instructions is what a server that has these tools tells its client of
 // them.
-const Instructions = "One person's Cronometer account: their food diary, Cronometer's food database, " +
-	"and what they consumed of each nutrient. To log a food: search_foods, then food for its measures, " +
-	"then add_entry. Dates are YYYY-MM-DD in the account's time zone; a tool given none answers for today " +
+const Instructions = "One person's Cronometer account: their diary, with the foods, exercises, notes and " +
+	"biometrics of each day, Cronometer's food database, and what they consumed of each nutrient. " +
+	"To log a food: search_foods, then food for its measures, then add_entry. " +
+	"To log an exercise: search_activities, then add_exercise with the energy it burned. " +
+	"To record a biometric such as a weight: biometric_metrics for the metric and its units, then add_biometric. " +
+	"A diary group is named as diary lists the account's. " +
+	"Dates are YYYY-MM-DD in the account's time zone; a tool given none answers for today " +
 	"and says which day that is."
 
 const (
@@ -46,7 +51,7 @@ type group struct {
 }
 
 type entry struct {
-	EntryID    string   `json:"entryId,omitempty"    jsonschema:"names the entry to remove_entries, and a food entry to update_entry"`
+	EntryID    string   `json:"entryId,omitempty"    jsonschema:"names the entry to remove_entries, a food entry to update_entry, a note to update_note"`
 	Kind       string   `json:"kind"                 jsonschema:"Serving for a food; Exercise, Note or Biometric otherwise"`
 	Name       string   `json:"name,omitempty"`
 	Group      string   `json:"group"                jsonschema:"the diary group, a meal, the entry is in"`

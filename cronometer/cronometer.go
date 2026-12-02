@@ -1,6 +1,7 @@
 // Package cronometer is a client of the API Cronometer's mobile application
-// talks to: one account's diary, the foods it logs, and what it consumed of
-// each nutrient. Cronometer publishes no API and documents none of this:
+// talks to: one account's diary, with its foods, its exercises, its notes
+// and its biometrics, the foods it logs, and what it consumed of each
+// nutrient. Cronometer publishes no API and documents none of this:
 // docs/design.md says where each rule comes from, and that none was checked
 // against Cronometer's servers.
 //

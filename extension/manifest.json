@@ -3,8 +3,8 @@
   "name": "mcp-cronometer",
   "display_name": "Cronometer",
   "version": "0.0.0",
-  "description": "Read and keep a Cronometer food diary.",
-  "long_description": "Gives Claude one person's Cronometer account: the food diary, Cronometer's food database, and what was consumed of each nutrient. It talks to the API Cronometer's mobile application uses, which Cronometer does not publish.",
+  "description": "Read and keep a Cronometer diary.",
+  "long_description": "Gives Claude one person's Cronometer account: the diary, with its foods, exercises, notes and biometrics, Cronometer's food database, and what was consumed of each nutrient. It talks to the API Cronometer's mobile application uses, which Cronometer does not publish.",
   "author": {
     "name": "Duncanite",
     "url": "https://github.com/duncanite"

@@ -2,8 +2,8 @@
 
 A [Model Context Protocol](https://modelcontextprotocol.io/) server for the
 [Cronometer](https://cronometer.com/) nutrition tracker: it gives Claude one
-person's food diary, Cronometer's food database, and what they consumed of
-each nutrient.
+person's diary, with its foods, exercises, notes and biometrics, Cronometer's
+food database, and what they consumed of each nutrient.
 
 It talks to the API Cronometer's mobile application uses. Cronometer does not
 publish that API, and nothing here was checked against Cronometer's servers:
