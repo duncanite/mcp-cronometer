@@ -15,6 +15,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +37,14 @@ const (
 	OatsCupID     = 12
 	StewID        = 2002
 	StewServingID = 21
+)
+
+// The activities a new API knows: two of the current catalogue, one of the
+// older.
+const (
+	TreadmillID = 1342
+	CyclingID   = 1350
+	WalkingID   = 12
 )
 
 // The nutrients of a new API's catalogue.
@@ -85,6 +94,12 @@ type Measure struct {
 	Value  float64 `json:"value"`
 }
 
+// Activity is an activity the API knows.
+type Activity struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
 // Food is a food the API knows. Its nutrients are for 100 grams, or for
 // one serving under a measure of type Recipe.
 type Food struct {
@@ -123,6 +138,9 @@ type API struct {
 	// note answers with, in place of the note's.
 	NoteAnswers string
 
+	// Older is the older of the API's two catalogues of activities, in the
+	// order it gives them.
+	Older []Activity
 	// Completed is the days marked complete, written as the API writes them.
 	Completed map[string]bool
 
@@ -164,6 +182,7 @@ func New() *API {
 			},
 		},
 		Prefs: map[string]any{},
+		Older: []Activity{{ID: WalkingID, Name: "Walking 3.0 mph, moderate"}},
 		next:  firstServing,
 		days:  map[string][]map[string]any{},
 	}
@@ -382,16 +401,19 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	route, known := map[string]func(map[string]any) map[string]any{
-		"/api/v2/find_food":            a.findFood,
-		"/api/v2/get_foods":            a.getFoods,
-		"/api/v2/get_nutrients":        a.getNutrients,
-		"/api/v2/get_profile":          a.getProfile,
-		"/api/v2/get_diary":            a.getDiary,
-		"/api/v2/add_serving":          a.addServing,
-		"/api/v2/edit_serving":         a.editServing,
-		"/api/v2/get_nutrition_scores": a.getScores,
-		"/api/v2/set_complete":         a.setComplete,
-		"/api/v2/copy":                 a.copyDay,
+		"/api/v2/find_food":             a.findFood,
+		"/api/v2/get_foods":             a.getFoods,
+		"/api/v2/get_nutrients":         a.getNutrients,
+		"/api/v2/get_profile":           a.getProfile,
+		"/api/v2/get_diary":             a.getDiary,
+		"/api/v2/add_serving":           a.addServing,
+		"/api/v2/edit_serving":          a.editServing,
+		"/api/v2/get_nutrition_scores":  a.getScores,
+		"/api/v2/set_complete":          a.setComplete,
+		"/api/v2/get_activity_forest":   a.getActivityForest,
+		"/api/v2/all_legacy_activities": a.getLegacyActivities,
+		"/api/v2/add_exercise":          a.addExercise,
+		"/api/v2/copy":                  a.copyDay,
 	}[r.URL.Path]
 	if !known {
 		w.WriteHeader(http.StatusNotFound)
@@ -704,6 +726,35 @@ func (a *API) copyDay(body map[string]any) map[string]any {
 	}
 
 	return map[string]any{"result": resultOK}
+}
+
+func (*API) getActivityForest(map[string]any) map[string]any {
+	return map[string]any{"result": resultOK, "groupsMap": map[string]any{}, "activitiesMap": map[string]any{
+		"1350": map[string]any{"id": CyclingID, "name": "General Cycling", "calories": 0},
+		"1342": map[string]any{"id": TreadmillID, "name": "Treadmill Walking", "calories": 0},
+	}}
+}
+
+func (a *API) getLegacyActivities(map[string]any) map[string]any {
+	return map[string]any{"result": resultOK, "activities": a.Older}
+}
+
+// addExercise takes an exercise of an activity it knows, with the weight
+// of who did it.
+func (a *API) addExercise(body map[string]any) map[string]any {
+	exercise := field[map[string]any](body, "exercise")
+
+	activity := integer(exercise["activityId"])
+	if activity != TreadmillID && activity != CyclingID &&
+		!slices.ContainsFunc(a.Older, func(older Activity) bool { return older.ID == activity }) {
+		return refuse("No such activity")
+	}
+
+	if float(exercise["weight"]) <= 0 {
+		return refuse("No weight")
+	}
+
+	return map[string]any{"result": resultOK, "id": json.Number(a.put(field[string](exercise, "day"), exercise))}
 }
 
 // consumed is what the servings among entries hold, by nutrient.

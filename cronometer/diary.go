@@ -325,6 +325,10 @@ func (c *Client) Diary(ctx context.Context, day Day) (Diary, error) {
 		diary.Entries = append(diary.Entries, entry.entry(foods))
 	}
 
+	if err = c.nameExercises(ctx, diary.Entries); err != nil {
+		return Diary{}, err
+	}
+
 	if target, consumed := answer.Summary.Macros.Energy, answer.Summary.Consumed.Total; target != nil &&
 		consumed != nil {
 		diary.Energy = &Energy{Target: *target, Consumed: *consumed}
@@ -394,10 +398,9 @@ func (e *entryAnswer) entry(foods map[int64]Food) Entry {
 	return entry
 }
 
-// Groups is the account's eight diary groups, in the diary's order. A
-// group the account never named or never switched has the application's
-// default for it.
-func (c *Client) Groups(ctx context.Context) ([]Group, error) {
+// prefs is the account's preferences, each as it is written: a string as
+// its text, anything else, a number, a bare true, as its JSON.
+func (c *Client) prefs(ctx context.Context) (map[string]string, error) {
 	var answer struct {
 		Prefs []map[string]json.RawMessage `json:"prefs"`
 	}
@@ -411,7 +414,6 @@ func (c *Client) Groups(ctx context.Context) ([]Group, error) {
 
 	for _, pref := range answer.Prefs {
 		for key, raw := range pref {
-			// A preference is a string, or a bare true or false.
 			var text string
 			if json.Unmarshal(raw, &text) != nil {
 				text = string(raw)
@@ -419,6 +421,18 @@ func (c *Client) Groups(ctx context.Context) ([]Group, error) {
 
 			prefs[key] = text
 		}
+	}
+
+	return prefs, nil
+}
+
+// Groups is the account's eight diary groups, in the diary's order. A
+// group the account never named or never switched has the application's
+// default for it.
+func (c *Client) Groups(ctx context.Context) ([]Group, error) {
+	prefs, err := c.prefs(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	groups := slices.Clone(groupDefaults[:])

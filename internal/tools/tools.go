@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,8 @@ const (
 	// hundredth is the precision amounts are given to: a day's vitamins
 	// are counted in hundredths of a milligram.
 	hundredth = 100
+	// listed is how many of what a search matched a tool lists.
+	listed = 50
 )
 
 type day struct {
@@ -89,7 +92,7 @@ type nutrition struct {
 }
 
 type query struct {
-	Query string `json:"query" jsonschema:"a food's name, or words of it"`
+	Query string `json:"query" jsonschema:"a name, or words of it"`
 }
 
 type hit struct {
@@ -182,6 +185,24 @@ type copying struct {
 	To   string `json:"to"`
 }
 
+type activity struct {
+	ActivityID int64  `json:"activityId"`
+	Name       string `json:"name"`
+}
+
+type activities struct {
+	Matched    int        `json:"matched"    jsonschema:"how many activities have every word of the query in their name"`
+	Activities []activity `json:"activities" jsonschema:"the first of them, as many as a tool lists"`
+}
+
+type exercised struct {
+	ActivityID int64   `json:"activityId"     jsonschema:"an activity, from search_activities"`
+	Minutes    float64 `json:"minutes"        jsonschema:"how long the exercise lasted"`
+	BurnedKcal float64 `json:"burnedKcal"     jsonschema:"the energy it burned: Cronometer is not asked to work it out"`
+	Group      string  `json:"group"          jsonschema:"the name of one of the account's diary groups"`
+	Date       string  `json:"date,omitempty" jsonschema:"the day, YYYY-MM-DD; today in the account's time zone when left out"`
+}
+
 type removed struct {
 	EntryIDs []string `json:"entryIds"       jsonschema:"the entries, by their entryId in diary"`
 	Date     string   `json:"date,omitempty" jsonschema:"the day the entries are on, YYYY-MM-DD; today when left out"`
@@ -254,6 +275,16 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 			"What that day already has stays: copying twice logs everything twice.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
 	}, observed("copy_day", handlers.copy))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "search_activities",
+		Description: "Search the activities an exercise can be logged as, by words of their name.",
+		Annotations: reads,
+	}, observed("search_activities", handlers.activities))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "add_exercise",
+		Description: "Log an exercise in the diary, with the energy it burned.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
+	}, observed("add_exercise", handlers.exercise))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "remove_entries",
 		Description: "Remove entries of any kind from a day of the diary: all of those named, or none.",
@@ -612,6 +643,68 @@ func (a account) copy(ctx context.Context, _ *mcp.CallToolRequest, input copied)
 	}
 
 	return nil, copying{From: from.String(), To: onto.String()}, nil
+}
+
+func (a account) activities(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input query,
+) (*mcp.CallToolResult, activities, error) {
+	words := strings.Fields(strings.ToLower(input.Query))
+	if len(words) == 0 {
+		return nil, activities{}, fmt.Errorf("%w: an empty query", cronometer.ErrArgument)
+	}
+
+	known, err := a.client.Activities(ctx)
+	if err != nil {
+		return nil, activities{}, fmt.Errorf("the activities: %w", err)
+	}
+
+	out := activities{Activities: []activity{}}
+
+	for _, one := range known {
+		name := strings.ToLower(one.Name)
+
+		if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(name, word) }) {
+			continue
+		}
+
+		out.Matched++
+
+		if out.Matched <= listed {
+			out.Activities = append(out.Activities, activity{ActivityID: one.ID, Name: one.Name})
+		}
+	}
+
+	return nil, out, nil
+}
+
+func (a account) exercise(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input exercised,
+) (*mcp.CallToolResult, logged, error) {
+	date, err := a.day(ctx, input.Date)
+	if err != nil {
+		return nil, logged{}, err
+	}
+
+	into, err := a.group(ctx, input.Group)
+	if err != nil {
+		return nil, logged{}, err
+	}
+
+	exerciseID, err := a.client.AddExercise(ctx, cronometer.Exercise{
+		Day: date, Group: into.Number, ActivityID: input.ActivityID, Minutes: input.Minutes, Burned: input.BurnedKcal,
+	})
+	if err != nil {
+		return nil, logged{}, fmt.Errorf("logging activity %d on %s: %w", input.ActivityID, date, err)
+	}
+
+	return nil, logged{
+		EntryID: entryID(cronometer.Ref{Kind: cronometer.KindExercise, ID: exerciseID}),
+		Date:    date.String(), Group: into.Name,
+	}, nil
 }
 
 func (a account) update(ctx context.Context, _ *mcp.CallToolRequest, input updated) (*mcp.CallToolResult, done, error) {

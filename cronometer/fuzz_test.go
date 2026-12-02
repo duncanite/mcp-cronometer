@@ -58,6 +58,12 @@ func FuzzAnswer(f *testing.F) {
 		200,
 		[]byte(`{"id":1,"sessionKey":"k","timezone":"UTC","noteId":1,"diary":[{"type":"Note","noteId":1,"day":7}]}`),
 	)
+	f.Add(
+		200,
+		[]byte(
+			`{"id":1,"sessionKey":"k","prefs":[{"weightInKG":80},7],"activitiesMap":{"a":{"id":"x"}},"activities":[1]}`,
+		),
+	)
 	f.Add(401, []byte(``))
 	f.Add(200, []byte(`[]`))
 	f.Add(204, []byte(`{"id":"1","sessionKey":7}`))
@@ -89,8 +95,18 @@ func FuzzAnswer(f *testing.F) {
 				return err
 			},
 			"ChangeNote": func() error { return client.ChangeNote(t.Context(), today, "1", "x") },
-			"Complete":   func() error { return client.Complete(t.Context(), today, true) },
-			"Copy":       func() error { return client.Copy(t.Context(), today.Add(-1), today) },
+			"Activities": func() error {
+				_, err := client.Activities(t.Context())
+
+				return err
+			},
+			"AddExercise": func() error {
+				_, err := client.AddExercise(t.Context(), cronometer.Exercise{Day: today, Minutes: 1})
+
+				return err
+			},
+			"Complete": func() error { return client.Complete(t.Context(), today, true) },
+			"Copy":     func() error { return client.Copy(t.Context(), today.Add(-1), today) },
 		} {
 			if err := call(); err != nil && !classed(err) {
 				t.Fatalf("%s, HTTP %d %q: %v", name, status, answer, err)

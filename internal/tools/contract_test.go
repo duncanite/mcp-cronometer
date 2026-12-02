@@ -149,6 +149,7 @@ func TestTools(t *testing.T) {
 		"remove_entries": "reads=false destroys=true",
 		"add_note":       "reads=false destroys=false", "update_note": "reads=false destroys=true",
 		"set_day_complete": "reads=false destroys=false", "copy_day": "reads=false destroys=false",
+		"search_activities": "reads=true destroys=false", "add_exercise": "reads=false destroys=false",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("tools: %v, want %v", got, want)
@@ -265,7 +266,8 @@ func TestEntryKinds(t *testing.T) {
 		"map[amount:10 carbsG:6.8 entryId:77 fatG:0.65 foodId:1001 group:Breakfast kcal:38 kind:Serving " +
 			"measure:g measureId:11 name:Rolled oats proteinG:1.3 unit:g]",
 		"map[entryId:note:77 group:Lunch kind:Note text:ate late]",
-		"map[activityId:1342 burnedKcal:123.46 entryId:exercise:77 group:Dinner kind:Exercise minutes:30]",
+		"map[activityId:1342 burnedKcal:123.46 entryId:exercise:77 group:Dinner kind:Exercise minutes:30 " +
+			"name:Treadmill Walking]",
 		"map[entryId:biometric:77 group:Uncategorized kind:Biometric metricId:1 unitId:2 value:0]",
 	} {
 		if got := fmt.Sprint(item(t, day, "entries", index)); got != want {
@@ -365,6 +367,70 @@ func TestDays(t *testing.T) {
 	}
 }
 
+// TestExercises: search_activities finds the activities that have every
+// word asked, in either catalogue; add_exercise logs one in the group
+// named, and diary lists it by its activity's name.
+func TestExercises(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+	api.Prefs = map[string]any{"weightInKG": 80.0}
+
+	found, refusal := call(t, session, "search_activities", map[string]any{"query": " WALKING  moderate"})
+	if refusal != "" || fmt.Sprint(found) !=
+		"map[activities:[map[activityId:12 name:Walking 3.0 mph, moderate]] matched:1]" {
+		t.Fatalf("search_activities: %v %s", found, refusal)
+	}
+
+	found, _ = call(t, session, "search_activities", map[string]any{"query": "walking"})
+	if fmt.Sprint(found) != "map[activities:[map[activityId:1342 name:Treadmill Walking] "+
+		"map[activityId:12 name:Walking 3.0 mph, moderate]] matched:2]" {
+		t.Fatalf("search_activities, in both catalogues: %v", found)
+	}
+
+	if found, _ = call(t, session, "search_activities", map[string]any{"query": "rowing"}); fmt.Sprint(found) !=
+		"map[activities:[] matched:0]" {
+		t.Fatalf("search_activities, for nothing there is: %v", found)
+	}
+
+	done, refusal := call(t, session, "add_exercise", map[string]any{
+		"activityId": cronometertest.TreadmillID, "minutes": 30, "burnedKcal": 123.4, "group": "snacks",
+		"date": march7,
+	})
+
+	logged := api.Entries(march7Wire)
+	if refusal != "" || len(logged) != 1 || done["group"] != "Snacks" || done["date"] != march7 ||
+		done["entryId"] != fmt.Sprintf("exercise:%v", logged[0]["exerciseId"]) {
+		t.Fatalf("add_exercise: %v %s, logged %v", done, refusal, logged)
+	}
+
+	day, _ := call(t, session, "diary", map[string]any{"date": march7})
+	if got := fmt.Sprint(item(t, day, "entries", 0)); got != fmt.Sprintf("map[activityId:1342 burnedKcal:123.4 "+
+		"entryId:%s group:Snacks kind:Exercise minutes:30 name:Treadmill Walking]", done["entryId"]) {
+		t.Fatalf("diary: %s", got)
+	}
+}
+
+// TestActivitiesListed: a search that matches more activities than a tool
+// lists counts them all and lists the first fifty.
+func TestActivitiesListed(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+
+	for number := range 60 {
+		api.Older = append(api.Older, cronometertest.Activity{ID: int64(100 + number), Name: "Rowing, any pace"})
+	}
+
+	found, refusal := call(t, session, "search_activities", map[string]any{"query": "rowing"})
+
+	listed, isList := found["activities"].([]any)
+	if refusal != "" || !isList || len(listed) != 50 || found["matched"] != float64(60) ||
+		fmt.Sprint(listed[49]) != "map[activityId:149 name:Rowing, any pace]" {
+		t.Fatalf("search_activities: %d listed, %v matched, %s", len(listed), found["matched"], refusal)
+	}
+}
+
 // TestToday: a tool given no date answers for today in the account's time
 // zone, which is not the machine's, and logs at the time it is there.
 func TestToday(t *testing.T) {
@@ -449,7 +515,7 @@ func TestLogs(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(before) })
 
 	session, api := served(t)
-	api.Prefs = map[string]any{"DG02": "Elevenses"}
+	api.Prefs = map[string]any{"DG02": "Elevenses", "weightInKG": 83.5}
 	logged := api.Log(march7Wire, map[string]any{
 		"foodId": cronometertest.OatsID, "measureId": cronometertest.OatsGramID, "grams": 40, "order": 1<<16 | 1,
 	})
@@ -501,6 +567,15 @@ func TestLogs(t *testing.T) {
 		{"set_day_complete", map[string]any{"date": "2026-02-30", "complete": true}, "argument"},
 		{"copy_day", map[string]any{"from": "2026-03-06", "to": march7}, "ok"},
 		{"copy_day", map[string]any{"from": march7, "to": march7}, "argument"},
+		{"search_activities", map[string]any{"query": "treadmill"}, "ok"},
+		{"search_activities", map[string]any{"query": " "}, "argument"},
+		{"add_exercise", map[string]any{
+			"activityId": cronometertest.TreadmillID, "minutes": 37, "burnedKcal": 211, "group": "Elevenses",
+			"date": march7,
+		}, "ok"},
+		{"add_exercise", map[string]any{
+			"activityId": 9, "minutes": 37, "burnedKcal": 211, "group": "Elevenses", "date": march7,
+		}, "refused"},
 	}
 
 	called := map[string]bool{}
@@ -552,7 +627,7 @@ func TestLogs(t *testing.T) {
 		for _, word := range []string{
 			"Elevenses", "Supper", "Dinner", "oats", "Rolled", "stew", "Lentil", march7, "2026-02-30",
 			logged, cronometertest.Email, cronometertest.Password, "session-", "1001", "11:00",
-			noted, "queasy", "bilious", "faint", "2026-03-06",
+			noted, "queasy", "bilious", "faint", "2026-03-06", "treadmill", "1342", "211", "37", "83.5",
 		} {
 			if text := strings.ToLower(fmt.Sprint(record)); strings.Contains(text, strings.ToLower(word)) {
 				t.Errorf("call %d, %s: the record %v has %q", i, calls[i].tool, record, word)
@@ -598,6 +673,9 @@ func TestRefusals(t *testing.T) {
 		"a day copied onto itself":  {"copy_day", map[string]any{"from": march7, "to": march7}, "copied onto itself"},
 		"a copy from no day":        {"copy_day", map[string]any{"from": "yesterday", "to": march7}, "YYYY-MM-DD"},
 		"a day marked as nothing":   {"set_day_complete", map[string]any{"date": march7}, "complete"},
+		"an exercise by no weight":  {"add_exercise", map[string]any{"activityId": cronometertest.TreadmillID, "minutes": 30, "burnedKcal": 100, "group": "Dinner", "date": march7}, "has no weight"},
+		"an exercise of no time":    {"add_exercise", map[string]any{"activityId": cronometertest.TreadmillID, "minutes": 0, "burnedKcal": 100, "group": "Dinner", "date": march7}, "0 minutes"},
+		"activities for no word":    {"search_activities", map[string]any{"query": "  "}, "empty query"},
 		"a note to update_entry":    {"update_entry", map[string]any{"entryId": "note:12", "amount": 2, "date": march7}, "is no food entry"},
 		"a food that is none":       {"food", map[string]any{"foodId": 9}, "no food 9"},
 		"an empty query":            {"search_foods", map[string]any{"query": ""}, "empty query"},

@@ -140,6 +140,8 @@ type secrets struct {
 	refused error
 	// nutrients is the account's catalogue of nutrients, read once.
 	nutrients map[int64]Nutrient
+	// activities is Cronometer's activities, read once.
+	activities []Activity
 }
 
 // session is what a login gives.

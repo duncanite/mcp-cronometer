@@ -69,6 +69,14 @@
       "description": "Add a day's entries to another day of the diary. What that day already has stays: copying twice logs everything twice."
     },
     {
+      "name": "search_activities",
+      "description": "Search the activities an exercise can be logged as, by words of their name."
+    },
+    {
+      "name": "add_exercise",
+      "description": "Log an exercise in the diary, with the energy it burned."
+    },
+    {
       "name": "remove_entries",
       "description": "Remove entries of any kind from a day of the diary: all of those named, or none."
     }
