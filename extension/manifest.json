@@ -54,7 +54,7 @@
     },
     {
       "name": "remove_entries",
-      "description": "Remove food entries from a day of the diary: all of those named, or none."
+      "description": "Remove entries of any kind from a day of the diary: all of those named, or none."
     }
   ],
   "user_config": {

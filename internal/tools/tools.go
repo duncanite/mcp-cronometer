@@ -41,19 +41,26 @@ type group struct {
 }
 
 type entry struct {
-	EntryID   string   `json:"entryId,omitempty"   jsonschema:"names a food entry to update_entry and remove_entries"`
-	Kind      string   `json:"kind"                jsonschema:"Serving for a food; Exercise, Note or Biometric otherwise"`
-	Name      string   `json:"name"`
-	Group     string   `json:"group"               jsonschema:"the diary group, a meal, the entry is in"`
-	FoodID    int64    `json:"foodId,omitempty"`
-	MeasureID int64    `json:"measureId,omitempty"`
-	Measure   string   `json:"measure,omitempty"`
-	Amount    float64  `json:"amount,omitempty"`
-	Unit      string   `json:"unit,omitempty"      jsonschema:"what amount counts: g or servings"`
-	Kcal      *float64 `json:"kcal,omitempty"`
-	ProteinG  *float64 `json:"proteinG,omitempty"`
-	CarbsG    *float64 `json:"carbsG,omitempty"`
-	FatG      *float64 `json:"fatG,omitempty"`
+	EntryID    string   `json:"entryId,omitempty"    jsonschema:"names the entry to remove_entries, and a food entry to update_entry"`
+	Kind       string   `json:"kind"                 jsonschema:"Serving for a food; Exercise, Note or Biometric otherwise"`
+	Name       string   `json:"name,omitempty"`
+	Group      string   `json:"group"                jsonschema:"the diary group, a meal, the entry is in"`
+	FoodID     int64    `json:"foodId,omitempty"`
+	MeasureID  int64    `json:"measureId,omitempty"`
+	Measure    string   `json:"measure,omitempty"`
+	Amount     float64  `json:"amount,omitempty"`
+	Unit       string   `json:"unit,omitempty"       jsonschema:"what amount counts: g or servings"`
+	Kcal       *float64 `json:"kcal,omitempty"`
+	ProteinG   *float64 `json:"proteinG,omitempty"`
+	CarbsG     *float64 `json:"carbsG,omitempty"`
+	FatG       *float64 `json:"fatG,omitempty"`
+	Text       string   `json:"text,omitempty"       jsonschema:"a note's text"`
+	ActivityID int64    `json:"activityId,omitempty" jsonschema:"an exercise's activity"`
+	Minutes    float64  `json:"minutes,omitempty"    jsonschema:"how long an exercise lasted"`
+	BurnedKcal float64  `json:"burnedKcal,omitempty" jsonschema:"the energy an exercise burned"`
+	MetricID   int64    `json:"metricId,omitempty"   jsonschema:"what a biometric measures"`
+	UnitID     int64    `json:"unitId,omitempty"     jsonschema:"the unit of a biometric's value"`
+	Value      *float64 `json:"value,omitempty"      jsonschema:"a biometric's reading"`
 }
 
 type energy struct {
@@ -143,7 +150,7 @@ type updated struct {
 }
 
 type removed struct {
-	EntryIDs []string `json:"entryIds"`
+	EntryIDs []string `json:"entryIds"       jsonschema:"the entries, by their entryId in diary"`
 	Date     string   `json:"date,omitempty" jsonschema:"the day the entries are on, YYYY-MM-DD; today when left out"`
 }
 
@@ -195,7 +202,7 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 	}, observed("update_entry", handlers.update))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "remove_entries",
-		Description: "Remove food entries from a day of the diary: all of those named, or none.",
+		Description: "Remove entries of any kind from a day of the diary: all of those named, or none.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: false},
 	}, observed("remove_entries", handlers.remove))
 }
@@ -320,12 +327,18 @@ func (a account) diary(ctx context.Context, _ *mcp.CallToolRequest, input day) (
 
 	for _, line := range read.Entries {
 		listed := entry{
-			EntryID: line.ID, Kind: line.Kind, Name: line.Name, Group: names[line.Group],
+			EntryID: entryID(line.Ref()), Kind: line.Kind, Name: line.Name, Group: names[line.Group],
 			FoodID: line.FoodID, MeasureID: line.MeasureID, Measure: line.Measure, Amount: round(line.Amount),
+			Text: line.Text, ActivityID: line.ActivityID, Minutes: round(line.Minutes), BurnedKcal: round(line.Burned),
+			MetricID: line.MetricID, UnitID: line.UnitID,
 		}
 
-		if line.Kind == cronometer.KindServing {
+		switch line.Kind {
+		case cronometer.KindServing:
 			listed.Unit = unit(line.Servings)
+		case cronometer.KindBiometric:
+			value := round(line.Value)
+			listed.Value = &value
 		}
 
 		if held := line.Macros; held != nil {
@@ -458,6 +471,15 @@ func (a account) update(ctx context.Context, _ *mcp.CallToolRequest, input updat
 		return nil, done{}, err
 	}
 
+	named, err := ref(input.EntryID)
+	if err != nil {
+		return nil, done{}, err
+	}
+
+	if named.Kind != cronometer.KindServing {
+		return nil, done{}, fmt.Errorf("%w: entry %s is no food entry", cronometer.ErrArgument, input.EntryID)
+	}
+
 	change := cronometer.Change{Amount: input.Amount, MeasureID: input.MeasureID}
 
 	if input.Group != nil {
@@ -469,7 +491,7 @@ func (a account) update(ctx context.Context, _ *mcp.CallToolRequest, input updat
 		change.Group = &into.Number
 	}
 
-	if err = a.client.Change(ctx, date, input.EntryID, change); err != nil {
+	if err = a.client.Change(ctx, date, named.ID, change); err != nil {
 		return nil, done{}, fmt.Errorf("changing entry %s of %s: %w", input.EntryID, date, err)
 	}
 
@@ -482,11 +504,55 @@ func (a account) remove(ctx context.Context, _ *mcp.CallToolRequest, input remov
 		return nil, done{}, err
 	}
 
-	if err = a.client.Remove(ctx, date, input.EntryIDs...); err != nil {
+	refs := make([]cronometer.Ref, 0, len(input.EntryIDs))
+
+	for _, given := range input.EntryIDs {
+		named, refErr := ref(given)
+		if refErr != nil {
+			return nil, done{}, refErr
+		}
+
+		refs = append(refs, named)
+	}
+
+	if err = a.client.Remove(ctx, date, refs...); err != nil {
 		return nil, done{}, fmt.Errorf("removing from %s: %w", date, err)
 	}
 
 	return nil, done{Date: date.String(), Entries: input.EntryIDs}, nil
+}
+
+// separator is what an entry id has between an entry's kind and its
+// number.
+const separator = ":"
+
+// entryID is an entry's name as a tool gives it: a serving's number, as
+// Cronometer has it, and any other entry's behind its kind, since two
+// entries of different kinds may have the same number.
+func entryID(named cronometer.Ref) string {
+	if named.ID == "" || named.Kind == cronometer.KindServing {
+		return named.ID
+	}
+
+	return strings.ToLower(named.Kind) + separator + named.ID
+}
+
+// ref is the entry a tool was given by its entry id.
+func ref(given string) (cronometer.Ref, error) {
+	kind, number, qualified := strings.Cut(given, separator)
+	if !qualified {
+		return cronometer.Ref{Kind: cronometer.KindServing, ID: given}, nil
+	}
+
+	for _, known := range []string{
+		cronometer.KindServing, cronometer.KindExercise, cronometer.KindNote, cronometer.KindBiometric,
+	} {
+		if strings.EqualFold(kind, known) {
+			return cronometer.Ref{Kind: known, ID: number}, nil
+		}
+	}
+
+	return cronometer.Ref{}, fmt.Errorf("%w: %q is no entry id", cronometer.ErrArgument, given)
 }
 
 // contents is nutrients as a tool lists them. One the account's catalogue

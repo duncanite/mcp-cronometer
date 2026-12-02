@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -44,13 +45,16 @@ const (
 )
 
 const (
-	maxBody      = 1 << 20
-	resultOK     = "SUCCESS"
-	groupShift   = 16
-	percent      = 100
-	recipe       = "Recipe"
-	kindServing  = "Serving"
-	energyTarget = 2000
+	maxBody       = 1 << 20
+	resultOK      = "SUCCESS"
+	groupShift    = 16
+	percent       = 100
+	recipe        = "Recipe"
+	kindServing   = "Serving"
+	kindExercise  = "Exercise"
+	kindNote      = "Note"
+	kindBiometric = "Biometric"
+	energyTarget  = 2000
 	// firstServing is past what a float64 holds exactly, as an id may be.
 	firstServing = 9007199254740993
 )
@@ -219,7 +223,8 @@ func (a *API) ZoneWritten() string {
 }
 
 // Log puts an entry in the diary of a day, written as the API writes it
-// (2026-1-2), and returns the id it gave a serving.
+// (2026-1-2), and returns the entry's id: the one it came with, under the
+// field its type has its id in, or the one the API gave it.
 func (a *API) Log(day string, entry map[string]any) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -242,17 +247,51 @@ func (a *API) put(day string, entry map[string]any) string {
 		entry["type"] = kindServing
 	}
 
-	given := ""
+	key := idFields[field[string](entry, "type")]
+	if key == "" {
+		a.days[day] = append(a.days[day], entry)
 
-	if entry["type"] == kindServing {
+		return ""
+	}
+
+	// An entry sent under the id 0 is one that has none yet.
+	given := text(entry[key])
+	if given == "" || given == "0" {
 		given = strconv.FormatInt(a.next, 10)
-		entry["servingId"] = json.Number(given)
 		a.next++
 	}
 
+	entry[key] = json.Number(given)
 	a.days[day] = append(a.days[day], entry)
 
 	return given
+}
+
+// idFields is the field an entry of each type has its id in.
+//
+//nolint:gochecknoglobals // a table that nothing writes
+var idFields = map[string]string{
+	kindServing:   "servingId",
+	kindExercise:  "exerciseId",
+	kindNote:      "noteId",
+	kindBiometric: "biometricId",
+}
+
+// text is an id of a decoded body, or of an entry a test logged, as it is
+// written; empty for anything that is no id.
+func text(value any) string {
+	switch written := value.(type) {
+	case json.Number:
+		return written.String()
+	case string:
+		return written
+	case int:
+		return strconv.Itoa(written)
+	case int64:
+		return strconv.FormatInt(written, 10)
+	}
+
+	return ""
 }
 
 func (a *API) serve(w http.ResponseWriter, r *http.Request) {
@@ -438,11 +477,16 @@ func (a *API) getProfile(map[string]any) map[string]any {
 	return map[string]any{"result": resultOK, "prefs": prefs}
 }
 
+// getDiary is a day's entries, each with its day written as an answer
+// writes one, 2026-03-07, where the request wrote 2026-3-7.
 func (a *API) getDiary(body map[string]any) map[string]any {
-	entries := a.days[field[string](body, "day")]
+	day := field[string](body, "day")
+	entries := []map[string]any{}
 
-	if entries == nil {
-		entries = []map[string]any{}
+	for _, logged := range a.days[day] {
+		entry := maps.Clone(logged)
+		entry["day"] = answered(day)
+		entries = append(entries, entry)
 	}
 
 	return map[string]any{
@@ -450,7 +494,7 @@ func (a *API) getDiary(body map[string]any) map[string]any {
 		"diary":  entries,
 		"summary": map[string]any{
 			"macros":   map[string]any{"energy": energyTarget},
-			"consumed": map[string]any{"total": a.consumed(entries)[Energy]},
+			"consumed": map[string]any{"total": a.consumed(a.days[day])[Energy]},
 		},
 	}
 }
@@ -468,7 +512,7 @@ func (a *API) addServing(body map[string]any) map[string]any {
 
 func (a *API) editServing(body map[string]any) map[string]any {
 	serving := field[map[string]any](body, "serving")
-	day := field[string](serving, "day")
+	day := asked(field[string](serving, "day"))
 
 	for i, entry := range a.days[day] {
 		if entry["servingId"] == serving["servingId"] && entry["servingId"] != nil {
@@ -542,7 +586,9 @@ func (a *API) consumed(entries []map[string]any) map[int64]float64 {
 }
 
 // remove is the second protocol's one route: the session in a header, the
-// entries whole in the body, and an entry's meta as text.
+// entries whole in the body, an entry's meta as text, and a note's or a
+// biometric's id under the name id. One that names its id otherwise is
+// answered as a success and stays.
 func (a *API) remove(w http.ResponseWriter, r *http.Request, body map[string]any) {
 	if a.token == "" || r.Header.Get("X-Crono-Session") != a.token {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -566,24 +612,61 @@ func (a *API) remove(w http.ResponseWriter, r *http.Request, body map[string]any
 			return
 		}
 
-		day := field[string](entry, "day")
+		day := asked(field[string](entry, "day"))
 
 		if a.KeepOnRemove {
 			continue
 		}
 
-		kept := a.days[day][:0:0]
-
-		for _, logged := range a.days[day] {
-			if logged["servingId"] != entry["servingId"] {
-				kept = append(kept, logged)
-			}
-		}
-
-		a.days[day] = kept
+		a.drop(day, entry)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// drop takes out of a day the entry a removal names: by the field its type
+// has its id in, and a note or a biometric by id alone.
+func (a *API) drop(day string, entry map[string]any) {
+	kind := field[string](entry, "type")
+
+	named := text(entry[idFields[kind]])
+	if kind == kindNote || kind == kindBiometric {
+		named = text(entry["id"])
+	}
+
+	kept := a.days[day][:0:0]
+
+	for _, logged := range a.days[day] {
+		if named == "" || logged["type"] != kind || text(logged[idFields[kind]]) != named {
+			kept = append(kept, logged)
+		}
+	}
+
+	a.days[day] = kept
+}
+
+// asked is a day as a request writes it, 2026-3-7, however it is written;
+// what is no day is as it was.
+func asked(day string) string {
+	var year, month, date int
+
+	if _, err := fmt.Sscanf(day, "%d-%d-%d", &year, &month, &date); err != nil {
+		return day
+	}
+
+	return fmt.Sprintf("%d-%d-%d", year, month, date)
+}
+
+// answered is a day as an answer writes it, 2026-03-07; what is no day is
+// as it was.
+func answered(day string) string {
+	var year, month, date int
+
+	if _, err := fmt.Sscanf(day, "%d-%d-%d", &year, &month, &date); err != nil {
+		return day
+	}
+
+	return fmt.Sprintf("%04d-%02d-%02d", year, month, date)
 }
 
 // field is the field of a decoded body when it is a T, and T's zero value

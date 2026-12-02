@@ -75,7 +75,12 @@ func FuzzAnswer(f *testing.F) {
 			t.Fatalf("HTTP %d %q: %v", status, answer, err)
 		}
 
-		if err = client.Remove(t.Context(), today, "1"); err != nil && !classed(err) {
+		if err = client.Remove(
+			t.Context(),
+			today,
+			cronometer.Ref{Kind: cronometer.KindServing, ID: "1"},
+		); err != nil &&
+			!classed(err) {
 			t.Fatalf("HTTP %d %q: %v", status, answer, err)
 		}
 	})
