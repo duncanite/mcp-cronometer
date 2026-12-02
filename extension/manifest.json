@@ -53,6 +53,18 @@
       "description": "A food's measures and nutrients."
     },
     {
+      "name": "add_custom_food",
+      "description": "Make a food of the account's own from what its label says one serving holds. Answers with the food as food does."
+    },
+    {
+      "name": "update_custom_food",
+      "description": "Change a food the account made: its name, its serving, what a serving holds, its barcodes. Every diary entry that has the food follows."
+    },
+    {
+      "name": "delete_custom_food",
+      "description": "Retire a food the account made: it leaves the searches, and stays in the diary entries that have it."
+    },
+    {
       "name": "add_entry",
       "description": "Log an amount of a food in the diary."
     },

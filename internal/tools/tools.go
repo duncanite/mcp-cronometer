@@ -133,8 +133,9 @@ type food struct {
 	Source           string    `json:"source,omitempty"`
 	DefaultMeasureID int64     `json:"defaultMeasureId"`
 	Measures         []measure `json:"measures"`
-	Per              string    `json:"per"              jsonschema:"what the nutrients are for: 100 g or 1 serving"`
+	Per              string    `json:"per"               jsonschema:"what the nutrients are for: 100 g or 1 serving"`
 	Nutrients        []content `json:"nutrients"`
+	Warning          string    `json:"warning,omitempty" jsonschema:"what was asked is done, and could not be read back for this answer"`
 }
 
 type added struct {
@@ -279,6 +280,49 @@ type usuals struct {
 	Foods []usual `json:"foods" jsonschema:"at most some fifty: the list is Cronometer's, and is no history of the diary"`
 }
 
+type extra struct {
+	Name   string  `json:"name"   jsonschema:"a nutrient, by the name food and nutrition list it under"`
+	Amount float64 `json:"amount" jsonschema:"how much one serving holds, in the nutrient's unit"`
+}
+
+type crafted struct {
+	Name          string   `json:"name"`
+	ServingName   string   `json:"servingName,omitempty"   jsonschema:"what one serving is called, a bar, a slice; serving when left out"`
+	ServingGrams  float64  `json:"servingGrams"            jsonschema:"what one serving weighs"`
+	Kcal          float64  `json:"kcal"                    jsonschema:"what one serving holds, as the rest"`
+	ProteinG      float64  `json:"proteinG"`
+	FatG          float64  `json:"fatG"`
+	CarbsG        float64  `json:"carbsG"                  jsonschema:"all carbohydrates, fiber among them"`
+	FiberG        float64  `json:"fiberG,omitempty"`
+	SugarG        float64  `json:"sugarG,omitempty"`
+	SodiumMg      float64  `json:"sodiumMg,omitempty"`
+	SaturatedFatG float64  `json:"saturatedFatG,omitempty"`
+	Nutrients     []extra  `json:"nutrients,omitempty"     jsonschema:"any other nutrient of the account's catalogue"`
+	Barcodes      []string `json:"barcodes,omitempty"      jsonschema:"the product's barcodes, EAN, UPC or GTIN, as printed"`
+}
+
+type recrafted struct {
+	FoodID          int64     `json:"foodId"                    jsonschema:"a food the account made"`
+	Name            *string   `json:"name,omitempty"`
+	ServingName     *string   `json:"servingName,omitempty"     jsonschema:"what one serving is called"`
+	ServingGrams    *float64  `json:"servingGrams,omitempty"    jsonschema:"what one serving weighs; alone, it keeps what 100 g hold"`
+	ServingQuantity *float64  `json:"servingQuantity,omitempty" jsonschema:"how many of its name one serving is, 2 for 2 cookies"`
+	Kcal            *float64  `json:"kcal,omitempty"            jsonschema:"what one serving holds, as the rest"`
+	ProteinG        *float64  `json:"proteinG,omitempty"`
+	FatG            *float64  `json:"fatG,omitempty"`
+	CarbsG          *float64  `json:"carbsG,omitempty"`
+	FiberG          *float64  `json:"fiberG,omitempty"`
+	SugarG          *float64  `json:"sugarG,omitempty"`
+	SodiumMg        *float64  `json:"sodiumMg,omitempty"`
+	SaturatedFatG   *float64  `json:"saturatedFatG,omitempty"`
+	Nutrients       []extra   `json:"nutrients,omitempty"       jsonschema:"any other nutrient of the account's catalogue"`
+	Barcodes        *[]string `json:"barcodes,omitempty"        jsonschema:"the product's barcodes, in place of those it has; none for an empty list"`
+}
+
+type gone struct {
+	FoodID int64 `json:"foodId"`
+}
+
 type removed struct {
 	EntryIDs []string `json:"entryIds"       jsonschema:"the entries, by their entryId in diary"`
 	Date     string   `json:"date,omitempty" jsonschema:"the day the entries are on, YYYY-MM-DD; today when left out"`
@@ -330,6 +374,24 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 		Description: "A food's measures and nutrients.",
 		Annotations: reads,
 	}, observed("food", handlers.food))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "add_custom_food",
+		Description: "Make a food of the account's own from what its label says one serving holds. " +
+			"Answers with the food as food does.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
+	}, observed("add_custom_food", handlers.craft))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "update_custom_food",
+		Description: "Change a food the account made: its name, its serving, what a serving holds, its barcodes. " +
+			"Every diary entry that has the food follows.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
+	}, observed("update_custom_food", handlers.recraft))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "delete_custom_food",
+		Description: "Retire a food the account made: it leaves the searches, " +
+			"and stays in the diary entries that have it.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
+	}, observed("delete_custom_food", handlers.retire))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "add_entry",
 		Description: "Log an amount of a food in the diary.",
@@ -631,9 +693,140 @@ func (a account) remembered(ctx context.Context, input within, byRank bool) (*mc
 }
 
 func (a account) food(ctx context.Context, _ *mcp.CallToolRequest, input foodID) (*mcp.CallToolResult, food, error) {
-	read, err := a.client.Food(ctx, input.FoodID)
+	out, err := a.described(ctx, input.FoodID)
+
+	return nil, out, err
+}
+
+// extras is what a tool was given of the nutrients it has no field for, by
+// their ids in the account's catalogue. A name is one nutrient's, whatever
+// its case.
+func (a account) extras(ctx context.Context, given []extra, into map[int64]float64) error {
+	if len(given) == 0 {
+		return nil
+	}
+
+	catalogue, err := a.client.Nutrients(ctx)
 	if err != nil {
-		return nil, food{}, fmt.Errorf("food %d: %w", input.FoodID, err)
+		return fmt.Errorf("the nutrients: %w", err)
+	}
+
+	for _, one := range given {
+		var found []int64
+
+		for _, known := range catalogue {
+			if strings.EqualFold(strings.TrimSpace(known.Name), strings.TrimSpace(one.Name)) {
+				found = append(found, known.ID)
+			}
+		}
+
+		switch {
+		case len(found) == 0:
+			return fmt.Errorf("%w: no nutrient named %q; food lists a food's nutrients by their names",
+				cronometer.ErrArgument, one.Name)
+		case len(found) > 1:
+			return fmt.Errorf("%w: %d nutrients are named %q", cronometer.ErrArgument, len(found), one.Name)
+		}
+
+		if _, twice := into[found[0]]; twice {
+			return fmt.Errorf("%w: %s is given twice", cronometer.ErrArgument, one.Name)
+		}
+
+		into[found[0]] = one.Amount
+	}
+
+	return nil
+}
+
+func (a account) craft(ctx context.Context, _ *mcp.CallToolRequest, input crafted) (*mcp.CallToolResult, food, error) {
+	nutrients := map[int64]float64{
+		cronometer.NutrientEnergy: input.Kcal, cronometer.NutrientProtein: input.ProteinG,
+		cronometer.NutrientFat: input.FatG, cronometer.NutrientCarbs: input.CarbsG,
+		cronometer.NutrientFiber: input.FiberG, cronometer.NutrientSugar: input.SugarG,
+		cronometer.NutrientSodium: input.SodiumMg, cronometer.NutrientSaturatedFat: input.SaturatedFatG,
+	}
+
+	if err := a.extras(ctx, input.Nutrients, nutrients); err != nil {
+		return nil, food{}, err
+	}
+
+	serving := input.ServingName
+	if strings.TrimSpace(serving) == "" {
+		serving = "serving"
+	}
+
+	made, err := a.client.AddFood(ctx, cronometer.CustomFood{
+		Name: input.Name, Serving: serving, Grams: input.ServingGrams, Nutrients: nutrients, Barcodes: input.Barcodes,
+	})
+	if err != nil {
+		return nil, food{}, fmt.Errorf("making %q: %w", input.Name, err)
+	}
+
+	return nil, a.after(ctx, made, input.Name, "the food is made"), nil
+}
+
+func (a account) recraft(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input recrafted,
+) (*mcp.CallToolResult, food, error) {
+	nutrients := map[int64]float64{}
+
+	for nutrient, amount := range map[int64]*float64{
+		cronometer.NutrientEnergy: input.Kcal, cronometer.NutrientProtein: input.ProteinG,
+		cronometer.NutrientFat: input.FatG, cronometer.NutrientCarbs: input.CarbsG,
+		cronometer.NutrientFiber: input.FiberG, cronometer.NutrientSugar: input.SugarG,
+		cronometer.NutrientSodium: input.SodiumMg, cronometer.NutrientSaturatedFat: input.SaturatedFatG,
+	} {
+		if amount != nil {
+			nutrients[nutrient] = *amount
+		}
+	}
+
+	if err := a.extras(ctx, input.Nutrients, nutrients); err != nil {
+		return nil, food{}, err
+	}
+
+	err := a.client.ChangeFood(ctx, input.FoodID, cronometer.FoodChange{
+		Name: input.Name, Serving: input.ServingName, Grams: input.ServingGrams, Quantity: input.ServingQuantity,
+		Nutrients: nutrients, Barcodes: input.Barcodes,
+	})
+	if err != nil {
+		return nil, food{}, fmt.Errorf("changing food %d: %w", input.FoodID, err)
+	}
+
+	return nil, a.after(ctx, input.FoodID, "", "the food is changed"), nil
+}
+
+func (a account) retire(ctx context.Context, _ *mcp.CallToolRequest, input foodID) (*mcp.CallToolResult, gone, error) {
+	if err := a.client.RetireFood(ctx, input.FoodID); err != nil {
+		return nil, gone{}, fmt.Errorf("retiring food %d: %w", input.FoodID, err)
+	}
+
+	return nil, gone(input), nil
+}
+
+// after is a food a tool has just made or changed, as a tool gives one. It
+// is read for the answer, and when that reading fails the answer is the
+// food's id with a warning: what was done is not answered as not done,
+// which would have it done again.
+func (a account) after(ctx context.Context, foodID int64, name, done string) food {
+	out, err := a.described(ctx, foodID)
+	if err == nil {
+		return out
+	}
+
+	return food{
+		FoodID: foodID, Name: name, Measures: []measure{}, Nutrients: []content{},
+		Warning: done + ", and could not be read for this answer: " + err.Error(),
+	}
+}
+
+// described is a food as a tool gives one.
+func (a account) described(ctx context.Context, foodID int64) (food, error) {
+	read, err := a.client.Food(ctx, foodID)
+	if err != nil {
+		return food{}, fmt.Errorf("food %d: %w", foodID, err)
 	}
 
 	out := food{
@@ -651,7 +844,7 @@ func (a account) food(ctx context.Context, _ *mcp.CallToolRequest, input foodID)
 		}
 	}
 
-	return nil, out, nil
+	return out, nil
 }
 
 // when is the day and the time a tool was given, and for the one it was

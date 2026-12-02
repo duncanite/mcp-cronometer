@@ -15,6 +15,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,6 +85,10 @@ const (
 	energyTarget  = 2000
 	// firstServing is past what a float64 holds exactly, as an id may be.
 	firstServing = 9007199254740993
+	// The first ids the API gives a food the account makes, and a measure of one.
+	firstFood    = 81460655
+	firstMeasure = 900
+	sourceCustom = "Custom"
 )
 
 // Request is one request as it arrived.
@@ -165,6 +170,15 @@ type API struct {
 	// Recent is the foods the API remembers the account logging, in the
 	// order it gives them: the oldest first.
 	Recent []Remembered
+	// Fail, when it is not nil, is asked of every request, and has the API
+	// answer the ones it says to with a 502. It is called with the API's
+	// own lock held.
+	Fail func(path string) bool
+	// Custom is the foods the account made, whole, as the API keeps them.
+	Custom map[int64]map[string]any
+	// FoodAnswers, when it is not zero, is the id the route that makes and
+	// changes a food answers with, in place of the food's.
+	FoodAnswers int64
 	// Completed is the days marked complete, written as the API writes them.
 	Completed map[string]bool
 
@@ -176,11 +190,13 @@ type API struct {
 	// answered with, once.
 	refuseOnce int
 	// redirects is where the requests of a method are sent on to.
-	redirects map[string]string
-	logins    int
-	next      int64
-	days      map[string][]map[string]any
-	requests  []Request
+	redirects   map[string]string
+	logins      int
+	next        int64
+	nextFood    int64
+	nextMeasure int64
+	days        map[string][]map[string]any
+	requests    []Request
 	// zoneWritten is the time zone a login asked the account to take.
 	zoneWritten string
 }
@@ -205,10 +221,13 @@ func New() *API {
 				Nutrients: map[int64]float64{Energy: 300, Protein: 18, Carbs: 40, Fat: 7},
 			},
 		},
-		Prefs: map[string]any{},
-		Older: []Activity{{ID: WalkingID, Name: "Walking 3.0 mph, moderate"}},
-		next:  firstServing,
-		days:  map[string][]map[string]any{},
+		Prefs:       map[string]any{},
+		Older:       []Activity{{ID: WalkingID, Name: "Walking 3.0 mph, moderate"}},
+		next:        firstServing,
+		Custom:      map[int64]map[string]any{},
+		nextFood:    firstFood,
+		nextMeasure: firstMeasure,
+		days:        map[string][]map[string]any{},
 	}
 	api.Server = httptest.NewServer(http.HandlerFunc(api.serve))
 
@@ -359,9 +378,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 
 	a.requests = append(a.requests, Request{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: raw})
 
-	if a.Status != 0 {
-		w.WriteHeader(a.Status)
-
+	if a.down(w, r.URL.Path) {
 		return
 	}
 
@@ -441,6 +458,8 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		"/api/v2/get_biometrics":        a.getBiometrics,
 		"/api/v2/add_biometric":         a.addBiometric,
 		"/api/v2/get_recent_foods":      a.getRecentFoods,
+		"/api/v2/get_food":              a.getFood,
+		"/api/v2/add_food":              a.addFood,
 		"/api/v2/copy":                  a.copyDay,
 	}[r.URL.Path]
 	if !known {
@@ -546,6 +565,21 @@ func (a *API) note(fields map[string]string) map[string]any {
 	return note
 }
 
+// down answers a request with the status a test set for every route, or
+// for this one, and says whether it did.
+func (a *API) down(w http.ResponseWriter, path string) bool {
+	switch {
+	case a.Status != 0:
+		w.WriteHeader(a.Status)
+	case a.Fail != nil && a.Fail(path):
+		w.WriteHeader(http.StatusBadGateway)
+	default:
+		return false
+	}
+
+	return true
+}
+
 func answer(w http.ResponseWriter, body map[string]any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(body)
@@ -595,6 +629,19 @@ func (a *API) findFood(body map[string]any) map[string]any {
 		})
 	}
 
+	for _, own := range slices.Sorted(maps.Keys(a.Custom)) {
+		made := a.Custom[own]
+		if made["retired"] == true ||
+			!strings.Contains(strings.ToLower(field[string](made, "name")), strings.ToLower(query)) {
+			continue
+		}
+
+		found = append(found, map[string]any{
+			"id": own, "name": made["name"], "source": sourceCustom,
+			"measureId": made["defaultMeasureId"], "measureDisplayName": "serving",
+		})
+	}
+
 	return map[string]any{"result": resultOK, "foods": found}
 }
 
@@ -602,8 +649,14 @@ func (a *API) getFoods(body map[string]any) map[string]any {
 	ids := field[[]any](body, "ids")
 	foods := []map[string]any{}
 
-	for _, id := range ids {
-		food, ok := a.Foods[integer(id)]
+	for _, asked := range ids {
+		if made, isCustom := a.Custom[integer(asked)]; isCustom {
+			foods = append(foods, made)
+
+			continue
+		}
+
+		food, ok := a.Foods[integer(asked)]
 		if !ok {
 			continue
 		}
@@ -612,6 +665,82 @@ func (a *API) getFoods(body map[string]any) map[string]any {
 	}
 
 	return map[string]any{"result": resultOK, "foods": foods}
+}
+
+// getFood is one food whole, with what the API says beside it of what
+// changed, which is no part of the food.
+func (a *API) getFood(body map[string]any) map[string]any {
+	asked := integer(body["id"])
+
+	food, known := a.Custom[asked]
+	if !known {
+		listed, isListed := a.Foods[asked]
+		if !isListed {
+			return refuse("No such food")
+		}
+
+		food = written(listed)
+	}
+
+	whole := maps.Clone(food)
+	whole["messages"] = []map[string]any{{"id": 1, "type": "FOOD_CHANGED", "text": `{"id":1,"type":"ADD"}`}}
+
+	return whole
+}
+
+// quantityLed is a measure's name that starts with how many it is.
+var quantityLed = regexp.MustCompile(`^\s*(\d+(?:\.\d+)?)\s+(\S.*)$`)
+
+// addFood makes a food of the account, under the id 0, or takes the place
+// of the one it has under that id. It takes how many a new measure is off
+// the front of its name, and no other measure's.
+func (a *API) addFood(body map[string]any) map[string]any {
+	food := field[map[string]any](body, "data")
+	if _, said := food["messages"]; said || food == nil {
+		return refuse("Not a food")
+	}
+
+	kept := integer(food["id"])
+
+	if _, known := a.Custom[kept]; kept != 0 && !known {
+		return refuse("No such food")
+	}
+
+	for _, given := range field[[]any](food, "measures") {
+		measure, isObject := given.(map[string]any)
+		if !isObject || integer(measure["id"]) != 0 {
+			continue
+		}
+
+		measure["id"] = a.nextMeasure
+		a.nextMeasure++
+
+		if parts := quantityLed.FindStringSubmatch(field[string](measure, "name")); parts != nil {
+			measure["amount"], measure["name"] = json.Number(parts[1]), parts[2]
+		}
+
+		if integer(food["defaultMeasureId"]) == 0 {
+			food["defaultMeasureId"] = measure["id"]
+		}
+	}
+
+	if kept == 0 {
+		kept = a.nextFood
+		a.nextFood++
+
+		food["id"], food["source"], food["owner"], food["retired"] = kept, sourceCustom, UserID, false
+		food["translations"] = []any{
+			map[string]any{"translationId": 1, "name": food["name"], "languageCode": "en"},
+		}
+	}
+
+	a.Custom[kept] = food
+
+	if a.FoodAnswers != 0 {
+		kept = a.FoodAnswers
+	}
+
+	return map[string]any{"result": resultOK, "id": kept}
 }
 
 // written is a food as the API writes one.
@@ -696,7 +825,10 @@ func (a *API) addServing(body map[string]any) map[string]any {
 	serving := field[map[string]any](body, "serving")
 	day := field[string](serving, "day")
 
-	if _, known := a.Foods[integer(serving["foodId"])]; !known {
+	_, listed := a.Foods[integer(serving["foodId"])]
+	_, made := a.Custom[integer(serving["foodId"])]
+
+	if !listed && !made {
 		return refuse("No such food")
 	}
 

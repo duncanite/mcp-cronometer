@@ -120,6 +120,18 @@ func item(t *testing.T, answered map[string]any, list string, index int) map[str
 	return object
 }
 
+// list is the list an answer holds under a key, or the test fails.
+func list(t *testing.T, answered map[string]any, key string) []any {
+	t.Helper()
+
+	items, isList := answered[key].([]any)
+	if !isList {
+		t.Fatalf("%s is %v, want a list", key, answered[key])
+	}
+
+	return items
+}
+
 // TestTools: the tools, and what each says of itself.
 func TestTools(t *testing.T) {
 	t.Parallel()
@@ -153,6 +165,8 @@ func TestTools(t *testing.T) {
 		"biometric_metrics": "reads=true destroys=false", "biometrics": "reads=true destroys=false",
 		"add_biometric": "reads=false destroys=false",
 		"recent_foods":  "reads=true destroys=false", "frequent_foods": "reads=true destroys=false",
+		"add_custom_food": "reads=false destroys=false", "update_custom_food": "reads=false destroys=true",
+		"delete_custom_food": "reads=false destroys=true",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("tools: %v, want %v", got, want)
@@ -572,6 +586,138 @@ func TestFrequentFoodsTies(t *testing.T) {
 	}
 }
 
+// TestCustomFoods: add_custom_food makes a food from what a serving holds
+// and answers with it as food does; update_custom_food changes it,
+// delete_custom_food takes it out of the searches.
+func TestCustomFoods(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+
+	made, refusal := call(t, session, "add_custom_food", map[string]any{
+		"name": "Oat bar", "servingName": "bar", "servingGrams": 40, "kcal": 150, "proteinG": 4, "fatG": 6,
+		"carbsG": 20, "nutrients": []any{map[string]any{"name": " energy ", "amount": 0}},
+	})
+	if refusal == "" || made != nil {
+		t.Fatalf("a nutrient given twice: %v %s", made, refusal)
+	}
+
+	made, refusal = call(t, session, "add_custom_food", map[string]any{
+		"name": "Oat bar", "servingGrams": 40, "kcal": 150, "proteinG": 4, "fatG": 6, "carbsG": 20, "fiberG": 2,
+		"barcodes": []any{"9638-5074"},
+	})
+	if refusal != "" || made["name"] != "Oat bar" || made["source"] != "Custom" || made["per"] != "100 g" ||
+		fmt.Sprint(
+			item(t, made, "measures", 0),
+		) != "map[grams:40 measureId:900 name:serving quantity:1 servings:false]" {
+		t.Fatalf("add_custom_food: %v %s", made, refusal)
+	}
+
+	// What 100 grams hold, from what one serving of 40 does.
+	energy := ""
+
+	for index := range list(t, made, "nutrients") {
+		if one := item(t, made, "nutrients", index); one["name"] == "Energy" {
+			energy = fmt.Sprint(one["amount"])
+		}
+	}
+
+	if energy != "375" {
+		t.Fatalf("100 g hold %s kcal: %v", energy, made["nutrients"])
+	}
+
+	changed, refusal := call(t, session, "update_custom_food", map[string]any{
+		"foodId": made["foodId"], "name": "Oat bar, large", "servingName": "2 bars", "servingGrams": 80,
+		"nutrients": []any{map[string]any{"name": "PROTEIN", "amount": 8}},
+	})
+	if refusal != "" || changed["name"] != "Oat bar, large" ||
+		fmt.Sprint(
+			item(t, changed, "measures", 0),
+		) != "map[grams:80 measureId:900 name:bars quantity:2 servings:false]" {
+		t.Fatalf("update_custom_food: %v %s", changed, refusal)
+	}
+
+	changed, refusal = call(
+		t,
+		session,
+		"update_custom_food",
+		map[string]any{"foodId": made["foodId"], "servingQuantity": 3},
+	)
+	if bars := fmt.Sprint(item(t, changed, "measures", 0)); refusal != "" ||
+		bars != "map[grams:80 measureId:900 name:bars quantity:3 servings:false]" {
+		t.Fatalf("update_custom_food, of how many a serving is: %s %s", bars, refusal)
+	}
+
+	// What the instructions say to do with a food made: log it.
+	logged, refusal := call(t, session, "add_entry", map[string]any{
+		"foodId": made["foodId"], "measureId": 900, "amount": 80, "group": "Snacks", "date": march7, "time": "16:00",
+	})
+
+	day, _ := call(t, session, "diary", map[string]any{"date": march7})
+	if line := item(t, day, "entries", 0); refusal != "" || line["entryId"] != logged["entryId"] ||
+		line["name"] != "Oat bar, large" || line["measure"] != "bars" || line["kcal"] != float64(300) {
+		t.Fatalf("the food made, logged: %v %s", line, refusal)
+	}
+
+	found, _ := call(t, session, "search_foods", map[string]any{"query": "oat bar"})
+	if hits := list(t, found, "foods"); len(hits) != 1 {
+		t.Fatalf("the food is found %d times", len(hits))
+	}
+
+	retired, refusal := call(t, session, "delete_custom_food", map[string]any{"foodId": made["foodId"]})
+	if refusal != "" || retired["foodId"] != made["foodId"] {
+		t.Fatalf("delete_custom_food: %v %s", retired, refusal)
+	}
+
+	found, _ = call(t, session, "search_foods", map[string]any{"query": "oat bar"})
+	if hits := list(t, found, "foods"); len(hits) != 0 || len(api.Custom) != 1 {
+		t.Fatalf("a retired food is found %d times, of %d foods kept", len(hits), len(api.Custom))
+	}
+}
+
+// failing has the API answer a 502 to a route from its nth request on.
+func failing(api *cronometertest.API, route string, from int) {
+	seen := 0
+
+	api.Fail = func(path string) bool {
+		if path == route {
+			seen++
+		}
+
+		return path == route && seen >= from
+	}
+}
+
+// TestMadeIsAnsweredAsMade: a food that was made, or changed, and that
+// cannot then be read for the tool's answer, is answered as made, by its
+// id and with a warning: a refusal would have it made again.
+func TestMadeIsAnsweredAsMade(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+	failing(api, "/api/v2/get_foods", 1)
+
+	made, refusal := call(t, session, "add_custom_food", map[string]any{
+		"name": "Bar", "servingGrams": 40, "kcal": 150, "proteinG": 4, "fatG": 6, "carbsG": 20,
+	})
+	if refusal != "" || made["foodId"] != float64(81460655) || made["name"] != "Bar" || len(api.Custom) != 1 ||
+		!strings.Contains(fmt.Sprint(made["warning"]), "the food is made") ||
+		!strings.Contains(fmt.Sprint(made["warning"]), "HTTP 502") {
+		t.Fatalf("add_custom_food, the food made and not read: %v %s, %d foods", made, refusal, len(api.Custom))
+	}
+
+	changed, refusal := call(
+		t,
+		session,
+		"update_custom_food",
+		map[string]any{"foodId": made["foodId"], "name": "Bar 2"},
+	)
+	if refusal != "" || changed["foodId"] != made["foodId"] || api.Custom[81460655]["name"] != "Bar 2" ||
+		!strings.Contains(fmt.Sprint(changed["warning"]), "the food is changed") {
+		t.Fatalf("update_custom_food, the food changed and not read: %v %s", changed, refusal)
+	}
+}
+
 // TestToday: a tool given no date answers for today in the account's time
 // zone, which is not the machine's, and logs at the time it is there.
 func TestToday(t *testing.T) {
@@ -731,6 +877,19 @@ func TestLogs(t *testing.T) {
 		}, "argument"},
 		{"recent_foods", map[string]any{"query": "rolled"}, "ok"},
 		{"frequent_foods", map[string]any{}, "ok"},
+		{"add_custom_food", map[string]any{
+			"name": "Granola", "servingName": "handful", "servingGrams": 45, "kcal": 190, "proteinG": 4.5,
+			"fatG": 7, "carbsG": 29, "barcodes": []any{"9638-5074"},
+		}, "ok"},
+		{"add_custom_food", map[string]any{
+			"name": "Granola", "servingGrams": 45, "kcal": 190, "proteinG": 4.5, "fatG": 7, "carbsG": 29,
+			"barcodes": []any{"4006381333932"},
+		}, "argument"},
+		// The first food the fake makes.
+		{"update_custom_food", map[string]any{"foodId": 81460655, "name": "Muesli", "sodiumMg": 12.5}, "ok"},
+		{"update_custom_food", map[string]any{"foodId": cronometertest.OatsID, "name": "Muesli"}, "argument"},
+		{"delete_custom_food", map[string]any{"foodId": 81460655}, "ok"},
+		{"delete_custom_food", map[string]any{"foodId": 9}, "refused"},
 	}
 
 	called := map[string]bool{}
@@ -784,6 +943,7 @@ func TestLogs(t *testing.T) {
 			logged, cronometertest.Email, cronometertest.Password, "session-", "1001", "11:00",
 			noted, "queasy", "bilious", "faint", "2026-03-06", "treadmill", "1342", "211", "37", "83.5",
 			"79.4", "weight", "kg",
+			"granola", "muesli", "handful", "96385074", "9638", "4006381333932", "81460655", "190", "12.5",
 		} {
 			if text := strings.ToLower(fmt.Sprint(record)); strings.Contains(text, strings.ToLower(word)) {
 				t.Errorf("call %d, %s: the record %v has %q", i, calls[i].tool, record, word)
@@ -835,6 +995,12 @@ func TestRefusals(t *testing.T) {
 		"a reading below nothing":   {"add_biometric", map[string]any{"metricId": 1, "unitId": 1, "value": -1, "date": march7}, "a reading of -1"},
 		"a reading of no metric":    {"add_biometric", map[string]any{"metricId": 2, "unitId": 1, "value": 1, "date": march7}, "No such metric"},
 		"readings back to front":    {"biometrics", map[string]any{"metricId": 1, "unitId": 1, "from": march7, "to": "2026-03-06"}, "is before"},
+		"a food of no weight":       {"add_custom_food", map[string]any{"name": "x", "servingGrams": 0, "kcal": 1, "proteinG": 1, "fatG": 1, "carbsG": 1}, "a serving of 0 grams"},
+		"a nutrient of no name":     {"add_custom_food", map[string]any{"name": "x", "servingGrams": 1, "kcal": 1, "proteinG": 1, "fatG": 1, "carbsG": 1, "nutrients": []any{map[string]any{"name": "Vibranium", "amount": 1}}}, `no nutrient named "Vibranium"`},
+		"a barcode misread":         {"add_custom_food", map[string]any{"name": "x", "servingGrams": 1, "kcal": 1, "proteinG": 1, "fatG": 1, "carbsG": 1, "barcodes": []any{"4006381333932"}}, "wrong last digit"},
+		"a food not the account's":  {"update_custom_food", map[string]any{"foodId": cronometertest.OatsID, "name": "x"}, "not one the account made"},
+		"a food changed in nothing": {"update_custom_food", map[string]any{"foodId": cronometertest.OatsID}, "nothing to change"},
+		"a food retired, not ours":  {"delete_custom_food", map[string]any{"foodId": cronometertest.OatsID}, "not one the account made"},
 		"a note to update_entry":    {"update_entry", map[string]any{"entryId": "note:12", "amount": 2, "date": march7}, "is no food entry"},
 		"a food that is none":       {"food", map[string]any{"foodId": 9}, "no food 9"},
 		"an empty query":            {"search_foods", map[string]any{"query": ""}, "empty query"},

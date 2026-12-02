@@ -19,6 +19,9 @@ publish that API, and nothing here was checked against Cronometer's servers:
 | `recent_foods` | The foods the account logged lately, the latest first, each with the serving last chosen of it. |
 | `frequent_foods` | The foods the account logs most often, the most often first, each with the serving last chosen of it. |
 | `food` | A food's measures and nutrients. |
+| `add_custom_food` | Make a food of the account's own from what its label says one serving holds. Answers with the food as `food` does. |
+| `update_custom_food` | Change a food the account made: its name, its serving, what a serving holds, its barcodes. Every diary entry that has the food follows. |
+| `delete_custom_food` | Retire a food the account made: it leaves the searches, and stays in the diary entries that have it. |
 | `add_entry` | Log an amount of a food in the diary. |
 | `update_entry` | Change a food entry's amount or measure, or move it to another diary group. |
 | `add_note` | Write a note in a day of the diary. |

@@ -38,6 +38,11 @@ that is not the application, with no notice.
 | `find_food` takes `query`, `tab` "ALL", `sources` ["All"] and a `config`; its answer has `foods`, each with `id`, `name`, `source`, `measureId`, `measureDisplayName`. | `client.py` 635-655, `server.py` 878-890 |
 | `get_recent_foods` answers `servings`, the foods the account logged lately, the oldest first, each a `count` that ranks how often it is logged, the `food` whole, and the `serving` last chosen of it, with `measureId` and `grams`. The list has been seen to hold fifty foods at most; it takes no dates and no page. | `client.py` 657-678, `test_recent_foods.py` 14-47, `server.py` 803-826 |
 | `get_foods` takes `ids`; its answer has `foods`, each with `id`, `name`, `source`, `defaultMeasureId`, `measures` (`id`, `name`, `type`, `amount`, `value`) and `nutrients` (`id`, `amount`). | `client.py` 700-716, 2312-2333 |
+| `get_food` takes an `id` and answers that food whole: with what `get_foods` gives, `owner`, `retired`, `barcodes`, `translations`, each with a `name`, `ingredients` for a food made of others, and `messages`, which are no part of the food. A food the account made has `source` "Custom", a recipe as well. | `client.py` 684-698, 881-904, `test_custom_food_edit.py` 24-92 |
+| `add_food` takes `data`, a food. With `id` 0 it makes one: `name`, `measures`, each with `id` 0, `name`, `value`, its grams, `amount` 1 and `type` "Weight", the first of them the one the food proposes, `nutrients` for 100 grams, `barcodes`, `labelType` "AMERICAN_2016", `category` 0, `defaultMeasureId` 0, `properties`, `foodTags`, and `owner`, `retired`, `source`, `comments` and `alternateId` null. With the id of a food of the account's it takes that food's place, whole. Its answer has the food's `id`. | `client.py` 801-851, 857-871 |
+| Beside the nutrients a food is given, the application keeps protein, fat and carbohydrates a second time as -203, -204 and -205, alcohol as -221, and the carbohydrates that are no fiber as -1205. It keeps a custom food's nutrients to the hundredth. | `client.py` 768-786, 1049-1057 |
+| A measure is `amount` of its `name`, weighing `value` grams in all. Cronometer takes how many a new measure is off the front of its name ("10 pieces"), and not off a measure it already has. The application shows a measure of type "Atomic" as that many of its name, and one of type "Weight" by its amount as a weight. | `client.py` 942-950, 966-977, 1002-1012 |
+| A barcode is kept as its digits, as `get_food` gives a branded food's. | `barcode.py` 6-16 |
 | A food's nutrients are for 100 grams. Under a measure of type "Recipe" they are for one serving, and a diary entry's `grams` is then a number of servings. | `client.py` 2341-2351 |
 | `get_nutrients` takes a `day`; its answer has `nutrients`, the account's catalogue: `id`, `name`, `unit`, `category`. Energy is 208, protein 203, carbohydrates 205, fat 204. | `client.py` 2118-2139, 73-88 |
 | `get_diary` takes a `day`; its answer has `diary`, the entries, and `summary`, with the energy target at `macros.energy` and the energy consumed at `consumed.total`. | `client.py` 1920-1934, `server.py` 384-393 |
@@ -107,6 +112,14 @@ that is not the application, with no notice.
 - **The application's identity is sent as the application sends it**, in one
   place (`cronometer/cronometer.go`). Which of it the API requires is not
   known.
+- **A food's changes are made one at a time.** A change is the food read
+  and sent back whole, so two that cross undo one another: a `Client` makes
+  one at a time. A change made in the application at the same moment is
+  out of its reach.
+- **Only the account's own foods are changed**, and a recipe not as a food:
+  what the route does of another's food is not known.
+- **A barcode is checked.** Its last digit checks the others, so a digit
+  misread off a label is refused and not kept as a code that never scans.
 - **TLS is go-xhttp's `Classical` level**, the strictest the host accepts.
 
 ## Toward a service

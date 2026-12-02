@@ -145,6 +145,11 @@ type secrets struct {
 	activities []Activity
 	// metrics is what an account can measure, read once.
 	metrics []Metric
+
+	// editing is held, by what is in it, while a food is read, changed and
+	// sent back: two changes of one food, each sent whole, would undo one
+	// another. A channel, where a mutex would not hear a context.
+	editing chan struct{}
 }
 
 // session is what a login gives.
@@ -159,7 +164,7 @@ type session struct {
 // until a method is called: the first logs in, and a call whose session
 // Cronometer no longer knows logs in again, once.
 func New(credentials Credentials, opts Options) *Client {
-	state := &secrets{credentials: credentials}
+	state := &secrets{credentials: credentials, editing: make(chan struct{}, 1)}
 
 	client := &Client{
 		base: opts.BaseURL,
@@ -182,6 +187,19 @@ func New(credentials Credentials, opts Options) *Client {
 	client.http = &unfollowing
 
 	return client
+}
+
+// edit waits for its turn to change a food of the account's, one change at
+// a time, or for ctx to be done; what it returns gives the turn back.
+func (c *Client) edit(ctx context.Context) (func(), error) {
+	held := c.held()
+
+	select {
+	case held.editing <- struct{}{}:
+		return func() { <-held.editing }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting for another change of the account's foods: %w", ctx.Err())
+	}
 }
 
 // refusedError is an answer that is not a success: one of the package's

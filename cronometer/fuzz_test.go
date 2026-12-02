@@ -69,6 +69,12 @@ func FuzzAnswer(f *testing.F) {
 		[]byte(`{"id":1,"sessionKey":"k","metrics":[{"id":1,"units":[7]}],"data":[{"day":"2026-02-30"},{"day":1}]}`),
 	)
 	f.Add(200, []byte(`{"id":1,"sessionKey":"k","servings":[{"count":"x"},{"food":{"measures":[1]},"serving":7}]}`))
+	f.Add(
+		200,
+		[]byte(
+			`{"id":1,"sessionKey":"k","source":"Custom","measures":[7,{"id":"x","value":"y"}],"nutrients":[1,{"id":205}],"translations":7}`,
+		),
+	)
 	f.Add(401, []byte(``))
 	f.Add(200, []byte(`[]`))
 	f.Add(204, []byte(`{"id":"1","sessionKey":7}`))
@@ -130,12 +136,46 @@ func FuzzAnswer(f *testing.F) {
 
 				return err
 			},
-			"Complete": func() error { return client.Complete(t.Context(), today, true) },
-			"Copy":     func() error { return client.Copy(t.Context(), today.Add(-1), today) },
+			"AddFood": func() error {
+				_, err := client.AddFood(t.Context(), cronometer.CustomFood{Name: "x", Serving: "bar", Grams: 1})
+
+				return err
+			},
+			"ChangeFood": func() error {
+				return client.ChangeFood(t.Context(), 1, cronometer.FoodChange{
+					Serving: new("2 bars"), Grams: new(2.0), Nutrients: map[int64]float64{205: 1, 9: 1},
+				})
+			},
+			"RetireFood": func() error { return client.RetireFood(t.Context(), 1) },
+			"Complete":   func() error { return client.Complete(t.Context(), today, true) },
+			"Copy":       func() error { return client.Copy(t.Context(), today.Add(-1), today) },
 		} {
 			if err := call(); err != nil && !classed(err) {
 				t.Fatalf("%s, HTTP %d %q: %v", name, status, answer, err)
 			}
+		}
+	})
+}
+
+// FuzzBarcode: whatever is given for a product's code, a food is made
+// with it or it is ErrArgument.
+func FuzzBarcode(f *testing.F) {
+	for _, seed := range []string{"4006381333931", "0 49000 05010 3", "9638-5074", "04252614", "", "4006G81333931", "１"} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, code string) {
+		client := cronometer.New(account(), cronometer.Options{
+			HTTP: &http.Client{
+				Transport: answering{status: http.StatusOK, answer: []byte(`{"id":1,"sessionKey":"k"}`)},
+			},
+		})
+
+		_, err := client.AddFood(t.Context(), cronometer.CustomFood{
+			Name: "x", Serving: "bar", Grams: 1, Barcodes: []string{code},
+		})
+		if err != nil && !errors.Is(err, cronometer.ErrArgument) {
+			t.Fatalf("the code %q: %v", code, err)
 		}
 	})
 }
