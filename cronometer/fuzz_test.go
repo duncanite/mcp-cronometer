@@ -210,6 +210,16 @@ func FuzzAnswer(f *testing.F) {
 				})
 			},
 			"SetShares": func() error { return client.SetShares(t.Context(), 30, 40, 30) },
+			"Fasts": func() error {
+				_, err := client.Fasts(t.Context(), today, today)
+
+				return err
+			},
+			"FastingStats": func() error {
+				_, err := client.FastingStats(t.Context())
+
+				return err
+			},
 			"MacroSchedules": func() error {
 				_, err := client.MacroSchedules(t.Context())
 

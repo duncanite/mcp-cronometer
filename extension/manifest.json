@@ -137,6 +137,14 @@
       "description": "Set the shares of the day's energy the account aims to take from protein, carbohydrates and fat. These are the person's real targets: read them with targets first, and confirm the new ones."
     },
     {
+      "name": "fasts",
+      "description": "The account's fasts from a day to another."
+    },
+    {
+      "name": "fasting_stats",
+      "description": "What Cronometer sums the account's fasts up as."
+    },
+    {
       "name": "remove_entries",
       "description": "Remove entries of any kind from a day of the diary: all of those named, or none."
     }

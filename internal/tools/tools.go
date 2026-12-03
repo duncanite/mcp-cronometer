@@ -435,6 +435,21 @@ type aimed struct {
 	SodiumMgMax       *float64 `json:"sodiumMgMax,omitempty"`
 }
 
+type fasted struct {
+	From string `json:"from,omitempty" jsonschema:"the first day, YYYY-MM-DD; thirty days before to when left out"`
+	To   string `json:"to,omitempty"   jsonschema:"the last day, YYYY-MM-DD; today in the account's time zone when left out"`
+}
+
+type fasts struct {
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Fasts any    `json:"fasts" jsonschema:"the fasts of those days, as Cronometer gives them"`
+}
+
+type fastingStats struct {
+	Stats any `json:"stats" jsonschema:"what Cronometer sums the account's fasts up as, as it gives it"`
+}
+
 type removed struct {
 	EntryIDs []string `json:"entryIds"       jsonschema:"the entries, by their entryId in diary"`
 	Date     string   `json:"date,omitempty" jsonschema:"the day the entries are on, YYYY-MM-DD; today when left out"`
@@ -602,6 +617,16 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 			"These are the person's real targets: read them with targets first, and confirm the new ones.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
 	}, observed("set_macro_split", handlers.split))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "fasts",
+		Description: "The account's fasts from a day to another.",
+		Annotations: reads,
+	}, observed("fasts", handlers.fasts))
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "fasting_stats",
+		Description: "What Cronometer sums the account's fasts up as.",
+		Annotations: reads,
+	}, observed("fasting_stats", handlers.fastingStats))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "remove_entries",
 		Description: "Remove entries of any kind from a day of the diary: all of those named, or none.",
@@ -1584,6 +1609,52 @@ func (a account) split(ctx context.Context, _ *mcp.CallToolRequest, input shares
 	}
 
 	return nil, a.afterSetting(ctx, "the shares are set"), nil
+}
+
+func (a account) fasts(ctx context.Context, _ *mcp.CallToolRequest, input fasted) (*mcp.CallToolResult, fasts, error) {
+	until, err := a.day(ctx, input.To)
+	if err != nil {
+		return nil, fasts{}, err
+	}
+
+	from := until.Add(-month)
+
+	if input.From != "" {
+		if from, err = cronometer.ParseDay(input.From); err != nil {
+			return nil, fasts{}, fmt.Errorf("from: %w", err)
+		}
+	}
+
+	read, err := a.client.Fasts(ctx, from, until)
+	if err != nil {
+		return nil, fasts{}, fmt.Errorf("the fasts from %s to %s: %w", from, until, err)
+	}
+
+	out := fasts{From: from.String(), To: until.String()}
+
+	if out.Fasts, err = loose(read); err != nil {
+		return nil, fasts{}, err
+	}
+
+	return nil, out, nil
+}
+
+func (a account) fastingStats(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	_ none,
+) (*mcp.CallToolResult, fastingStats, error) {
+	read, err := a.client.FastingStats(ctx)
+	if err != nil {
+		return nil, fastingStats{}, fmt.Errorf("the fasts summed up: %w", err)
+	}
+
+	stats, err := loose(read)
+	if err != nil {
+		return nil, fastingStats{}, err
+	}
+
+	return nil, fastingStats{Stats: stats}, nil
 }
 
 func (a account) update(ctx context.Context, _ *mcp.CallToolRequest, input updated) (*mcp.CallToolResult, done, error) {

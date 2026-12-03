@@ -67,7 +67,7 @@ that is not the application, with no notice.
 | An account sets its targets of protein, carbohydrates and fat in one of several ways, the profile preference `macroIndex`: "0" is in grams, "6" as ratios. In grams, they are the preferences `targets.fixed.protein`, `targets.fixed.fats` and `targets.fixed.net.carbs`, each with a twin of the same value under its name and `.max`. As ratios, they are `macroProtein`, `macroCarbs` and `macroLipids`, which need not add up to 100. `weightGoal` is the weight to gain a week, negative to lose, in `weightUnit`: Cronometer works the day's energy target out from it, and keeps none. | `client.py` 139-150, 2426-2459, 2519-2527, 2779-2784, `macro.py` 5-27, `test_macro_targets.py` 16-29 |
 | `set_pref` takes a `key` and `val`, a preference as text, a number with its decimal ("151.0"); it answers `result` "SUCCESS". | `client.py` 2547-2563, 2728-2736 |
 | `get_targets` answers `targets`, what the account aims at by nutrient: `id`, `min`, `max`, `vis` and `custom`. `edit_target` takes one whole, `id`, `min`, `max`, `vis`, and `cus` where the answer says `custom`; a field left out is cleared. It answers `result` "SUCCESS". The targets in grams are kept there too, for protein (203), fat (204) and net carbohydrates (-1205), least and most the same: the two places are written apart. Sodium (307) is kept there alone. | `client.py` 2399-2424, 146-150, 2472-2479, `test_macro_targets.py` 32-41 |
-| `get_macro_schedules` and `get_macro_target_templates` answer which template of targets is in force on each day of the week, and the templates. What the two answer is not known beyond that they answer. | `client.py` 2379-2397 |
+| `get_macro_schedules` and `get_macro_target_templates` answer which template of targets is in force on each day of the week, and the templates; `get_fasting_with_date_range` takes `start` and `end`, two days, and `get_fasting_stats` nothing. What the four answer is not known beyond that they answer. | `client.py` 2379-2397, 2803-2836 |
 | `DELETE /api/v3/user/<id>/diary-entries` takes `diaryEntries`, the entries whole, an entry's `meta` as that object's text, and a note's or a biometric's id as `id` in place of `noteId` or `biometricId`; it answers 204. It has answered 204 and removed nothing, for an entry not in the shape it expects. | `client.py` 1940-1993, 3115-3130, `test_diary_delete.py` 90-108 |
 | `get_nutrition_scores` takes `servingIds`, `startDay` and `endDay` "1900-1-1", `supplements` "true"; its answer has `scores`, and the one titled "All Targets" has a component for every nutrient the account tracks: `nutrientId`, `amount`. | `client.py` 2074-2116, 2162-2191 |
 
@@ -158,9 +158,10 @@ that is not the application, with no notice.
   targets answer from the two places they wrote, and `targets` answers
   without the schedules or the templates when one cannot be read, and says
   so.
-- **Two answers are given as they come.** The schedules and the templates
-  of the targets: the proof of concept passes them on unread, and no source
-  says their shape. The tools give them as Cronometer does.
+- **Four answers are given as they come.** The schedules and the templates
+  of the targets, the fasts and their summary: the proof of concept passes
+  them on unread, and no source says their shape. The tools give them as
+  Cronometer does.
 - **A barcode is checked.** Its last digit checks the others, so a digit
   misread off a label is refused and not kept as a code that never scans.
 - **TLS is go-xhttp's `Classical` level**, the strictest the host accepts.

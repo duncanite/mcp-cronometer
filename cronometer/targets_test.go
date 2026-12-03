@@ -569,12 +569,13 @@ func TestSetTargetsBetween(t *testing.T) {
 	}
 }
 
-// TestAsGiven: the schedules and the templates of the targets are what
-// Cronometer answered, as it answered.
+// TestAsGiven: the schedules and the templates of the targets, the fasts
+// and their summary are what Cronometer answered, as it answered; fasts
+// are asked for by the rule's body, and not back to front.
 func TestAsGiven(t *testing.T) {
 	t.Parallel()
 
-	client, _ := connected(t)
+	client, api := connected(t)
 
 	schedules, err := client.MacroSchedules(t.Context())
 	if err != nil || !strings.Contains(string(schedules), `"schedules":[{"dayOfWeek":1,"templateId":7}]`) {
@@ -584,5 +585,32 @@ func TestAsGiven(t *testing.T) {
 	templates, err := client.MacroTemplates(t.Context())
 	if err != nil || !strings.Contains(string(templates), `"templates":[{"id":9007199254740993,"name":"Rest day"}]`) {
 		t.Fatalf("templates: %s %v", templates, err)
+	}
+
+	fasts, err := client.Fasts(t.Context(), day(t, "2026-03-06"), day(t, march7))
+	if err != nil || !strings.Contains(string(fasts), `"start":"2026-3-6"`) ||
+		!strings.Contains(string(fasts), `"end":"2026-3-7"`) {
+		t.Fatalf("fasts: %s %v", fasts, err)
+	}
+
+	stats, err := client.FastingStats(t.Context())
+	if err != nil || !strings.Contains(string(stats), `"longestFastHours":18.25`) {
+		t.Fatalf("the fasts summed up: %s %v", stats, err)
+	}
+
+	made := len(api.Requests())
+
+	for name, days := range map[string][2]cronometer.Day{
+		"back to front": {day(t, march7), day(t, "2026-03-06")},
+		"from no day":   {{}, day(t, march7)},
+		"to no day":     {day(t, march7), {}},
+	} {
+		if _, err = client.Fasts(t.Context(), days[0], days[1]); !errors.Is(err, cronometer.ErrArgument) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	if got := len(api.Requests()); got != made {
+		t.Fatalf("%d requests for fasts that cannot be asked for", got-made)
 	}
 }

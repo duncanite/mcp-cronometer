@@ -508,34 +508,36 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	route, known := map[string]func(map[string]any) map[string]any{
-		"/api/v2/find_food":                  a.findFood,
-		"/api/v2/get_foods":                  a.getFoods,
-		"/api/v2/get_nutrients":              a.getNutrients,
-		"/api/v2/get_profile":                a.getProfile,
-		"/api/v2/get_diary":                  a.getDiary,
-		"/api/v2/add_serving":                a.addServing,
-		"/api/v2/edit_serving":               a.editServing,
-		"/api/v2/get_nutrition_scores":       a.getScores,
-		"/api/v2/set_complete":               a.setComplete,
-		"/api/v2/get_activity_forest":        a.getActivityForest,
-		"/api/v2/all_legacy_activities":      a.getLegacyActivities,
-		"/api/v2/add_exercise":               a.addExercise,
-		"/api/v2/get_metrics":                a.getMetrics,
-		"/api/v2/get_biometrics":             a.getBiometrics,
-		"/api/v2/add_biometric":              a.addBiometric,
-		"/api/v2/get_recent_foods":           a.getRecentFoods,
-		"/api/v2/get_food":                   a.getFood,
-		"/api/v2/add_food":                   a.addFood,
-		"/api/v2/del_food":                   a.delFood,
-		"/api/v2/delete_recent_foods":        a.deleteRecentFoods,
-		"/api/v2/import_recipe":              a.importRecipe,
-		"/api/v2/poll_async_result":          a.pollAsyncResult,
-		"/api/v2/set_pref":                   a.setPref,
-		"/api/v2/get_targets":                a.getTargets,
-		"/api/v2/edit_target":                a.editTarget,
-		"/api/v2/get_macro_schedules":        a.getMacroSchedules,
-		"/api/v2/get_macro_target_templates": a.getMacroTemplates,
-		"/api/v2/copy":                       a.copyDay,
+		"/api/v2/find_food":                   a.findFood,
+		"/api/v2/get_foods":                   a.getFoods,
+		"/api/v2/get_nutrients":               a.getNutrients,
+		"/api/v2/get_profile":                 a.getProfile,
+		"/api/v2/get_diary":                   a.getDiary,
+		"/api/v2/add_serving":                 a.addServing,
+		"/api/v2/edit_serving":                a.editServing,
+		"/api/v2/get_nutrition_scores":        a.getScores,
+		"/api/v2/set_complete":                a.setComplete,
+		"/api/v2/get_activity_forest":         a.getActivityForest,
+		"/api/v2/all_legacy_activities":       a.getLegacyActivities,
+		"/api/v2/add_exercise":                a.addExercise,
+		"/api/v2/get_metrics":                 a.getMetrics,
+		"/api/v2/get_biometrics":              a.getBiometrics,
+		"/api/v2/add_biometric":               a.addBiometric,
+		"/api/v2/get_recent_foods":            a.getRecentFoods,
+		"/api/v2/get_food":                    a.getFood,
+		"/api/v2/add_food":                    a.addFood,
+		"/api/v2/del_food":                    a.delFood,
+		"/api/v2/delete_recent_foods":         a.deleteRecentFoods,
+		"/api/v2/import_recipe":               a.importRecipe,
+		"/api/v2/poll_async_result":           a.pollAsyncResult,
+		"/api/v2/set_pref":                    a.setPref,
+		"/api/v2/get_targets":                 a.getTargets,
+		"/api/v2/edit_target":                 a.editTarget,
+		"/api/v2/get_macro_schedules":         a.getMacroSchedules,
+		"/api/v2/get_macro_target_templates":  a.getMacroTemplates,
+		"/api/v2/get_fasting_with_date_range": a.getFasts,
+		"/api/v2/get_fasting_stats":           a.getFastingStats,
+		"/api/v2/copy":                        a.copyDay,
 	}[r.URL.Path]
 	if !known {
 		w.WriteHeader(http.StatusNotFound)
@@ -948,6 +950,17 @@ func (*API) getMacroTemplates(map[string]any) map[string]any {
 	return map[string]any{"result": resultOK, "templates": []map[string]any{
 		{"id": json.Number("9007199254740993"), "name": "Rest day"},
 	}}
+}
+
+// getFasts answers the days it was asked for, among its fasts.
+func (*API) getFasts(body map[string]any) map[string]any {
+	return map[string]any{"result": resultOK, "fasts": []map[string]any{
+		{"start": body["start"], "end": body["end"], "status": "COMPLETED", "hours": 16.5},
+	}}
+}
+
+func (*API) getFastingStats(map[string]any) map[string]any {
+	return map[string]any{"result": resultOK, "longestFastHours": 18.25, "completedFasts": 12}
 }
 
 // quantityLed is a measure's name that starts with how many it is.

@@ -189,7 +189,8 @@ func TestTools(t *testing.T) {
 		"delete_recipe": "reads=false destroys=true",
 		"import_recipe": "reads=false destroys=false",
 		"targets":       "reads=true destroys=false", "set_macro_targets": "reads=false destroys=true",
-		"set_macro_split": "reads=false destroys=true",
+		"set_macro_split": "reads=false destroys=true", "fasts": "reads=true destroys=false",
+		"fasting_stats": "reads=true destroys=false",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("tools: %v, want %v", got, want)
@@ -1085,6 +1086,31 @@ func TestTargetsSetAreAnsweredAsSet(t *testing.T) {
 	}
 }
 
+// TestFasting: fasts gives the fasts of the days asked, thirty back when
+// told no first day, and fasting_stats their summary, both as Cronometer
+// gives them.
+func TestFasting(t *testing.T) {
+	t.Parallel()
+
+	session, _ := served(t)
+
+	read, refusal := call(t, session, "fasts", map[string]any{"to": march7})
+	if refusal != "" || fmt.Sprint(read) != "map[fasts:map[fasts:[map[end:2026-3-7 hours:16.5 start:2026-2-5 "+
+		"status:COMPLETED]] result:SUCCESS] from:2026-02-05 to:2026-03-07]" {
+		t.Fatalf("fasts: %v %s", read, refusal)
+	}
+
+	read, refusal = call(t, session, "fasts", map[string]any{"from": "2026-03-01", "to": march7})
+	if refusal != "" || read["from"] != "2026-03-01" {
+		t.Fatalf("fasts, from a day: %v %s", read, refusal)
+	}
+
+	stats, refusal := call(t, session, "fasting_stats", map[string]any{})
+	if refusal != "" || fmt.Sprint(stats) != "map[stats:map[completedFasts:12 longestFastHours:18.25 result:SUCCESS]]" {
+		t.Fatalf("fasting_stats: %v %s", stats, refusal)
+	}
+}
+
 // TestToday: a tool given no date answers for today in the account's time
 // zone, which is not the machine's, and logs at the time it is there.
 func TestToday(t *testing.T) {
@@ -1288,6 +1314,9 @@ func TestLogs(t *testing.T) {
 		{"set_macro_targets", map[string]any{"proteinG": 1630}, "argument"},
 		{"set_macro_split", map[string]any{"proteinPct": 28, "carbsPct": 44, "fatPct": 28}, "ok"},
 		{"set_macro_split", map[string]any{"proteinPct": 28, "carbsPct": 44, "fatPct": 29}, "argument"},
+		{"fasts", map[string]any{"from": "2026-03-06", "to": march7}, "ok"},
+		{"fasts", map[string]any{"from": march7, "to": "2026-03-06"}, "argument"},
+		{"fasting_stats", map[string]any{}, "ok"},
 	}
 
 	called := map[string]bool{}
@@ -1344,7 +1373,7 @@ func TestLogs(t *testing.T) {
 			"granola", "muesli", "handful", "96385074", "9638", "4006381333932", "81460655", "190", "12.5",
 			"flapjack", "parkin", "grandmother", "square", "333", "81460656",
 			"ladle", "broth", "consomme",
-			"-0.7", "1830", "163", "28", "44", "pounds", "rest day",
+			"-0.7", "1830", "163", "28", "44", "pounds", "18.25", "rest day",
 		} {
 			if text := strings.ToLower(fmt.Sprint(record)); strings.Contains(text, strings.ToLower(word)) {
 				t.Errorf("call %d, %s: the record %v has %q", i, calls[i].tool, record, word)
@@ -1408,6 +1437,7 @@ func TestRefusals(t *testing.T) {
 		"a recipe that is none":     {"delete_recipe", map[string]any{"foodId": cronometertest.OatsID, "forever": true}, "is no recipe the account made"},
 		"targets set to nothing":    {"set_macro_targets", map[string]any{}, "no target to set"},
 		"shares that do not add up": {"set_macro_split", map[string]any{"proteinPct": 30, "carbsPct": 40, "fatPct": 31}, "add up to 101"},
+		"fasts back to front":       {"fasts", map[string]any{"from": march7, "to": "2026-03-06"}, "is before"},
 		"a note to update_entry":    {"update_entry", map[string]any{"entryId": "note:12", "amount": 2, "date": march7}, "is no food entry"},
 		"a food that is none":       {"food", map[string]any{"foodId": 9}, "no food 9"},
 		"an empty query":            {"search_foods", map[string]any{"query": ""}, "empty query"},
