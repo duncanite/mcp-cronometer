@@ -125,6 +125,18 @@
       "description": "Record a reading of a biometric in the diary."
     },
     {
+      "name": "targets",
+      "description": "What the account aims at: its targets of protein, carbohydrates and fat, in grams or as shares of energy, its weight goal, and its target of every nutrient."
+    },
+    {
+      "name": "set_macro_targets",
+      "description": "Set the account's targets in grams of protein, fat and net carbohydrates, its weight goal a week, or its sodium. These are the person's real targets: read them with targets first, and confirm the new ones."
+    },
+    {
+      "name": "set_macro_split",
+      "description": "Set the shares of the day's energy the account aims to take from protein, carbohydrates and fat. These are the person's real targets: read them with targets first, and confirm the new ones."
+    },
+    {
       "name": "remove_entries",
       "description": "Remove entries of any kind from a day of the diary: all of those named, or none."
     }

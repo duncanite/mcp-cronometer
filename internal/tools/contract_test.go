@@ -132,6 +132,24 @@ func list(t *testing.T, answered map[string]any, key string) []any {
 	return items
 }
 
+// written is a tool's answer as the JSON it is, its numbers as they are
+// written.
+func written(t *testing.T, session *mcp.ClientSession, tool string, arguments map[string]any) string {
+	t.Helper()
+
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: arguments})
+	if err != nil || result.IsError {
+		t.Fatalf("%s: %v %v", tool, err, result)
+	}
+
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(raw)
+}
+
 // TestTools: the tools, and what each says of itself.
 func TestTools(t *testing.T) {
 	t.Parallel()
@@ -170,6 +188,8 @@ func TestTools(t *testing.T) {
 		"add_recipe":         "reads=false destroys=false", "update_recipe": "reads=false destroys=true",
 		"delete_recipe": "reads=false destroys=true",
 		"import_recipe": "reads=false destroys=false",
+		"targets":       "reads=true destroys=false", "set_macro_targets": "reads=false destroys=true",
+		"set_macro_split": "reads=false destroys=true",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("tools: %v, want %v", got, want)
@@ -926,6 +946,145 @@ func TestImportMadeIsAnsweredAsMade(t *testing.T) {
 	}
 }
 
+// TestTargetTools: targets gives the way the account sets its targets, the
+// grams, the shares, the weight goal and every nutrient's target by its
+// name, with what Cronometer says of schedules and templates;
+// set_macro_targets and set_macro_split change them and answer the same.
+func TestTargetTools(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+	api.Prefs = map[string]any{
+		"macroIndex": "0", "weightGoal": "-1.0", "weightUnit": "Pounds", "targets.fixed.protein": "151.0",
+		"targets.fixed.fats": "143.0", "targets.fixed.net.carbs": "30.0",
+		"macroProtein": "1", "macroCarbs": "1", "macroLipids": "2",
+	}
+	api.Targets = []cronometertest.Target{
+		{ID: cronometertest.Protein, Min: new(151.0), Max: new(151.0), Visible: true, Custom: true},
+		{ID: 307, Min: new(1500.0), Max: new(2300.0), Visible: true},
+	}
+
+	read, refusal := call(t, session, "targets", map[string]any{})
+
+	_, warned := read["warning"]
+	if refusal != "" || warned || fmt.Sprintf(
+		"%v %v %v %v %v %v",
+		read["fixed"],
+		read["mode"],
+		read["nutrients"],
+		read["shares"],
+		read["weightGoalPerWeek"],
+		read["weightUnit"],
+	) != "map[fatG:143 netCarbsG:30 proteinG:151] fixed "+
+		"[map[custom:true max:151 min:151 name:Protein unit:g] map[custom:false max:2300 min:1500 "+
+		"name:nutrient 307]] map[carbsPct:25 fatPct:50 proteinPct:25] -1 Pounds" {
+		t.Fatalf("targets: %v %s", read, refusal)
+	}
+
+	// What Cronometer says of schedules and templates is given on as it
+	// came, a number past a float's sixteen digits among the rest.
+	if given := written(t, session, "targets", map[string]any{}); !strings.Contains(given,
+		`"schedules":{"result":"SUCCESS","schedules":[{"dayOfWeek":1,"templateId":7}]}`) ||
+		!strings.Contains(given, `"templates":[{"id":9007199254740993,"name":"Rest day"}]`) {
+		t.Fatalf("targets, as written: %s", given)
+	}
+
+	set, refusal := call(t, session, "set_macro_targets", map[string]any{
+		"proteinG": 160, "weightGoalPerWeek": -1.5, "sodiumMgMax": 2000,
+	})
+
+	// A tool that set targets answers from where it set them, and no more.
+	if _, has := set["schedules"]; has {
+		t.Fatalf("set_macro_targets read the schedules: %v", set)
+	}
+
+	if refusal != "" || fmt.Sprint(set["fixed"]) != "map[fatG:143 netCarbsG:30 proteinG:160]" ||
+		set["weightGoalPerWeek"] != -1.5 || api.Prefs["targets.fixed.protein.max"] != "160.0" ||
+		fmt.Sprint(item(t, set, "nutrients", 1)) != "map[custom:true max:2000 min:1500 name:nutrient 307]" {
+		t.Fatalf("set_macro_targets: %v %s", set, refusal)
+	}
+
+	if _, refusal = call(t, session, "set_macro_split", map[string]any{
+		"proteinPct": 30, "carbsPct": 40, "fatPct": 30,
+	}); !strings.Contains(refusal, "sets its targets as ratios") {
+		t.Fatalf("set_macro_split, for an account in grams: %s", refusal)
+	}
+
+	api.Prefs["macroIndex"] = "6"
+
+	set, refusal = call(t, session, "set_macro_split", map[string]any{"proteinPct": 30, "carbsPct": 40, "fatPct": 30})
+	if refusal != "" || set["mode"] != "ratios" ||
+		fmt.Sprint(set["shares"]) != "map[carbsPct:40 fatPct:30 proteinPct:30]" ||
+		api.Prefs["macroLipids"] != "30.0" {
+		t.Fatalf("set_macro_split: %v %s", set, refusal)
+	}
+
+	if _, refusal = call(t, session, "set_macro_targets", map[string]any{"fatG": 100}); !strings.Contains(
+		refusal, "sets its targets in grams",
+	) {
+		t.Fatalf("set_macro_targets, for an account in ratios: %s", refusal)
+	}
+
+	api.Prefs["macroIndex"] = "3"
+
+	if read, _ = call(t, session, "targets", map[string]any{}); read["mode"] != "other" {
+		t.Fatalf("targets, of another mode: %v", read["mode"])
+	}
+}
+
+// TestTargetsSetAreAnsweredAsSet: targets that were set, and that cannot
+// then be read for the tool's answer, are answered as set, with a warning;
+// targets whose schedules or templates cannot be read are answered without
+// them, and say so.
+func TestTargetsSetAreAnsweredAsSet(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+	api.Prefs = map[string]any{"macroIndex": "6", "macroProtein": "1", "macroCarbs": "1", "macroLipids": "1"}
+
+	// A third each, to the hundredth.
+	read, _ := call(t, session, "targets", map[string]any{})
+	if fmt.Sprint(read["shares"]) != "map[carbsPct:33.33 fatPct:33.33 proteinPct:33.33]" {
+		t.Fatalf("shares: %v", read["shares"])
+	}
+
+	// From here the account is read once before the shares are set, once
+	// to read them back, and no more.
+	failing(api, "/api/v2/get_profile", 3)
+
+	set, refusal := call(t, session, "set_macro_split", map[string]any{"proteinPct": 30, "carbsPct": 40, "fatPct": 30})
+	if refusal != "" || api.Prefs["macroCarbs"] != "40.0" ||
+		!strings.Contains(fmt.Sprint(set["warning"]), "the shares are set") {
+		t.Fatalf("set_macro_split, the shares set and not read: %v %s, the account has %v", set, refusal, api.Prefs)
+	}
+
+	session, api = served(t)
+	api.Prefs = map[string]any{"macroIndex": "0"}
+	failing(api, "/api/v2/get_targets", 3)
+
+	set, refusal = call(t, session, "set_macro_targets", map[string]any{"sodiumMgMax": 2000})
+	if refusal != "" || len(api.Targets) != 1 || !strings.Contains(fmt.Sprint(set["warning"]), "the targets are set") {
+		t.Fatalf(
+			"set_macro_targets, the targets set and not read: %v %s, the account has %v",
+			set,
+			refusal,
+			api.Targets,
+		)
+	}
+
+	session, api = served(t)
+	api.Prefs = map[string]any{"macroIndex": "0", "targets.fixed.protein": "151.0"}
+	failing(api, "/api/v2/get_macro_schedules", 1)
+
+	read, refusal = call(t, session, "targets", map[string]any{})
+
+	_, scheduled := read["schedules"]
+	if refusal != "" || scheduled || read["templates"] == nil || fmt.Sprint(read["fixed"]) != "map[proteinG:151]" ||
+		!strings.Contains(fmt.Sprint(read["warning"]), "the schedules of the targets could not be read") {
+		t.Fatalf("targets, the schedules not to be read: %v %s", read, refusal)
+	}
+}
+
 // TestToday: a tool given no date answers for today in the account's time
 // zone, which is not the machine's, and logs at the time it is there.
 func TestToday(t *testing.T) {
@@ -1010,7 +1169,10 @@ func TestLogs(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(before) })
 
 	session, api := served(t)
-	api.Prefs = map[string]any{"DG02": "Elevenses", "weightInKG": 83.5}
+	api.Prefs = map[string]any{
+		"DG02": "Elevenses", "weightInKG": 83.5, "macroIndex": "6", "weightUnit": "Pounds",
+		"macroProtein": "20.0", "macroCarbs": "50.0", "macroLipids": "30.0",
+	}
 	api.Recent = []cronometertest.Remembered{
 		{FoodID: cronometertest.OatsID, MeasureID: cronometertest.OatsCupID, Grams: 80, Count: 5},
 	}
@@ -1120,6 +1282,12 @@ func TestLogs(t *testing.T) {
 		{"delete_recipe", map[string]any{"foodId": 81460656}, "refused"},
 		{"import_recipe", map[string]any{"ingredients": "a ladle of broth", "name": "Consomme"}, "ok"},
 		{"import_recipe", map[string]any{"ingredients": " "}, "argument"},
+		{"targets", map[string]any{}, "ok"},
+		{"set_macro_targets", map[string]any{"weightGoalPerWeek": -0.7, "sodiumMgMax": 1830}, "ok"},
+		{"set_macro_targets", map[string]any{"proteinG": 163}, "refused"},
+		{"set_macro_targets", map[string]any{"proteinG": 1630}, "argument"},
+		{"set_macro_split", map[string]any{"proteinPct": 28, "carbsPct": 44, "fatPct": 28}, "ok"},
+		{"set_macro_split", map[string]any{"proteinPct": 28, "carbsPct": 44, "fatPct": 29}, "argument"},
 	}
 
 	called := map[string]bool{}
@@ -1176,6 +1344,7 @@ func TestLogs(t *testing.T) {
 			"granola", "muesli", "handful", "96385074", "9638", "4006381333932", "81460655", "190", "12.5",
 			"flapjack", "parkin", "grandmother", "square", "333", "81460656",
 			"ladle", "broth", "consomme",
+			"-0.7", "1830", "163", "28", "44", "pounds", "rest day",
 		} {
 			if text := strings.ToLower(fmt.Sprint(record)); strings.Contains(text, strings.ToLower(word)) {
 				t.Errorf("call %d, %s: the record %v has %q", i, calls[i].tool, record, word)
@@ -1237,6 +1406,8 @@ func TestRefusals(t *testing.T) {
 		"a recipe of servings":      {"add_recipe", map[string]any{"name": "x", "ingredients": []any{map[string]any{"foodId": cronometertest.StewID, "grams": 100}}}, "is counted in servings"},
 		"a recipe that is a food":   {"update_recipe", map[string]any{"foodId": cronometertest.OatsID, "name": "x"}, "is no recipe the account made"},
 		"a recipe that is none":     {"delete_recipe", map[string]any{"foodId": cronometertest.OatsID, "forever": true}, "is no recipe the account made"},
+		"targets set to nothing":    {"set_macro_targets", map[string]any{}, "no target to set"},
+		"shares that do not add up": {"set_macro_split", map[string]any{"proteinPct": 30, "carbsPct": 40, "fatPct": 31}, "add up to 101"},
 		"a note to update_entry":    {"update_entry", map[string]any{"entryId": "note:12", "amount": 2, "date": march7}, "is no food entry"},
 		"a food that is none":       {"food", map[string]any{"foodId": 9}, "no food 9"},
 		"an empty query":            {"search_foods", map[string]any{"query": ""}, "empty query"},

@@ -90,6 +90,12 @@ func FuzzAnswer(f *testing.F) {
 		),
 	)
 	f.Add(200, []byte(`{"id":"1","sessionKey":"k","isError":true,"message":7}`))
+	f.Add(
+		200,
+		[]byte(
+			`{"id":1,"sessionKey":"k","result":"SUCCESS","prefs":[{"macroIndex":"0"},{"macroIndex":"6"}],"targets":[{"id":307,"min":"x"},7]}`,
+		),
+	)
 	f.Add(401, []byte(``))
 	f.Add(200, []byte(`[]`))
 	f.Add(204, []byte(`{"id":"1","sessionKey":7}`))
@@ -185,6 +191,32 @@ func FuzzAnswer(f *testing.F) {
 				if errors.Is(err, context.DeadlineExceeded) {
 					return nil
 				}
+
+				return err
+			},
+			"MacroTargets": func() error {
+				_, err := client.MacroTargets(t.Context())
+
+				return err
+			},
+			"Targets": func() error {
+				_, err := client.Targets(t.Context())
+
+				return err
+			},
+			"SetTargets": func() error {
+				return client.SetTargets(t.Context(), cronometer.FixedTargets{
+					Protein: new(1.0), WeightGoal: new(1.0), SodiumMin: new(1.0),
+				})
+			},
+			"SetShares": func() error { return client.SetShares(t.Context(), 30, 40, 30) },
+			"MacroSchedules": func() error {
+				_, err := client.MacroSchedules(t.Context())
+
+				return err
+			},
+			"MacroTemplates": func() error {
+				_, err := client.MacroTemplates(t.Context())
 
 				return err
 			},

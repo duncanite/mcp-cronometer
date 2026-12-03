@@ -6,8 +6,10 @@
 package tools
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -50,6 +52,9 @@ const (
 	// ownServing is what the measure of a food of the account\'s own is
 	// called when it is given no name.
 	ownServing = "serving"
+	// modeOther is how an account sets its targets when it is neither in
+	// grams nor as ratios.
+	modeOther = "other"
 )
 
 type day struct {
@@ -389,6 +394,47 @@ type gone struct {
 	FoodID int64 `json:"foodId"`
 }
 
+type aim struct {
+	Name   string   `json:"name"`
+	Unit   string   `json:"unit,omitempty"`
+	Min    *float64 `json:"min,omitempty"`
+	Max    *float64 `json:"max,omitempty"`
+	Custom bool     `json:"custom"         jsonschema:"set by the account, where Cronometer proposes one otherwise"`
+}
+
+type fixed struct {
+	ProteinG  *float64 `json:"proteinG,omitempty"`
+	FatG      *float64 `json:"fatG,omitempty"`
+	NetCarbsG *float64 `json:"netCarbsG,omitempty"`
+}
+
+type shares struct {
+	ProteinPct float64 `json:"proteinPct"`
+	CarbsPct   float64 `json:"carbsPct"`
+	FatPct     float64 `json:"fatPct"`
+}
+
+type aims struct {
+	Mode              string   `json:"mode"                        jsonschema:"how the account sets its targets of protein, carbohydrates and fat: fixed, in grams; ratios, as shares of energy; or other"`
+	Fixed             fixed    `json:"fixed"                       jsonschema:"the targets in grams, in force when mode is fixed"`
+	Shares            *shares  `json:"shares,omitempty"            jsonschema:"the shares of the day's energy, in force when mode is ratios"`
+	WeightGoalPerWeek *float64 `json:"weightGoalPerWeek,omitempty" jsonschema:"the weight to gain a week, to lose when negative; Cronometer works the day's energy target out from it"`
+	WeightUnit        string   `json:"weightUnit,omitempty"`
+	Nutrients         []aim    `json:"nutrients"                   jsonschema:"what the account aims at of each nutrient a day"`
+	Schedules         any      `json:"schedules,omitempty"         jsonschema:"which template of targets is in force on each day of the week, as Cronometer gives it"`
+	Templates         any      `json:"templates,omitempty"         jsonschema:"the account's templates of targets, as Cronometer gives them"`
+	Warning           string   `json:"warning,omitempty"           jsonschema:"what could not be read for this answer; what a tool set is set all the same"`
+}
+
+type aimed struct {
+	ProteinG          *float64 `json:"proteinG,omitempty"          jsonschema:"grams a day; for an account whose mode is fixed"`
+	FatG              *float64 `json:"fatG,omitempty"`
+	NetCarbsG         *float64 `json:"netCarbsG,omitempty"         jsonschema:"carbohydrates that are no fiber"`
+	WeightGoalPerWeek *float64 `json:"weightGoalPerWeek,omitempty" jsonschema:"the weight to gain a week, to lose when negative, from -2 to 2 in the account's unit; it moves the day's energy target"`
+	SodiumMgMin       *float64 `json:"sodiumMgMin,omitempty"`
+	SodiumMgMax       *float64 `json:"sodiumMgMax,omitempty"`
+}
+
 type removed struct {
 	EntryIDs []string `json:"entryIds"       jsonschema:"the entries, by their entryId in diary"`
 	Date     string   `json:"date,omitempty" jsonschema:"the day the entries are on, YYYY-MM-DD; today when left out"`
@@ -538,6 +584,24 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 		Description: "Record a reading of a biometric in the diary.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
 	}, observed("add_biometric", handlers.measure))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "targets",
+		Description: "What the account aims at: its targets of protein, carbohydrates and fat, in grams or " +
+			"as shares of energy, its weight goal, and its target of every nutrient.",
+		Annotations: reads,
+	}, observed("targets", handlers.targets))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "set_macro_targets",
+		Description: "Set the account's targets in grams of protein, fat and net carbohydrates, its weight goal a week, " +
+			"or its sodium. These are the person's real targets: read them with targets first, and confirm the new ones.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
+	}, observed("set_macro_targets", handlers.aim))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "set_macro_split",
+		Description: "Set the shares of the day's energy the account aims to take from protein, carbohydrates and fat. " +
+			"These are the person's real targets: read them with targets first, and confirm the new ones.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
+	}, observed("set_macro_split", handlers.split))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "remove_entries",
 		Description: "Remove entries of any kind from a day of the diary: all of those named, or none.",
@@ -1347,6 +1411,179 @@ func (a account) measure(
 	return nil, recorded{
 		EntryID: entryID(cronometer.Ref{Kind: cronometer.KindBiometric, ID: biometricID}), Date: date.String(),
 	}, nil
+}
+
+// loose is an answer Cronometer gave in a shape this server does not read
+// into, as a tool gives it on: its numbers as they are written, which a
+// float would change past its sixteen digits.
+func loose(raw json.RawMessage) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+
+	var given any
+
+	if err := decoder.Decode(&given); err != nil {
+		return nil, fmt.Errorf("%w: %w", cronometer.ErrAnswer, err)
+	}
+
+	return given, nil
+}
+
+// aims is the account's targets as a tool gives them: from its
+// preferences and from the nutrients' own targets, the two places they are
+// set in.
+func (a account) aims(ctx context.Context) (aims, error) {
+	set, err := a.client.MacroTargets(ctx)
+	if err != nil {
+		return aims{}, fmt.Errorf("the targets: %w", err)
+	}
+
+	out := aims{
+		Mode:              modeOther,
+		Fixed:             fixed{ProteinG: set.Protein, FatG: set.Fat, NetCarbsG: set.NetCarbs},
+		WeightGoalPerWeek: set.WeightGoal, WeightUnit: set.WeightUnit, Nutrients: []aim{},
+	}
+
+	switch set.Mode {
+	case cronometer.ModeFixed:
+		out.Mode = "fixed"
+	case cronometer.ModeRatios:
+		out.Mode = "ratios"
+	}
+
+	if set.ProteinShare != nil && set.CarbsShare != nil && set.FatShare != nil {
+		out.Shares = &shares{
+			ProteinPct: round(*set.ProteinShare), CarbsPct: round(*set.CarbsShare), FatPct: round(*set.FatShare),
+		}
+	}
+
+	if out.Nutrients, err = a.nutrientAims(ctx); err != nil {
+		return aims{}, err
+	}
+
+	return out, nil
+}
+
+// afterSetting is the account's targets as a tool gives them when it has
+// just set some. They are read for the answer, and when that reading fails
+// the answer says that they are set: what was done is not answered as not
+// done.
+func (a account) afterSetting(ctx context.Context, done string) aims {
+	out, err := a.aims(ctx)
+	if err == nil {
+		return out
+	}
+
+	return aims{
+		Mode: modeOther, Nutrients: []aim{},
+		Warning: done + ", and could not be read for this answer: " + err.Error(),
+	}
+}
+
+// nutrientAims is what the account aims at of each nutrient, by the
+// nutrient's name in the account's catalogue. One the catalogue has no name
+// for is listed by its number.
+func (a account) nutrientAims(ctx context.Context) ([]aim, error) {
+	targets, err := a.client.Targets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the targets: %w", err)
+	}
+
+	catalogue, err := a.client.Nutrients(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the nutrients: %w", err)
+	}
+
+	out := make([]aim, 0, len(targets))
+
+	for _, target := range targets {
+		named := aim{
+			Name: fmt.Sprintf(
+				"nutrient %d",
+				target.NutrientID,
+			),
+			Min:    target.Min,
+			Max:    target.Max,
+			Custom: target.Custom,
+		}
+
+		for _, nutrient := range catalogue {
+			if nutrient.ID == target.NutrientID {
+				named.Name, named.Unit = nutrient.Name, nutrient.Unit
+			}
+		}
+
+		out = append(out, named)
+	}
+
+	return out, nil
+}
+
+func (a account) targets(ctx context.Context, _ *mcp.CallToolRequest, _ none) (*mcp.CallToolResult, aims, error) {
+	out, err := a.aims(ctx)
+	if err != nil {
+		return nil, aims{}, err
+	}
+
+	// The schedules and the templates are Cronometer's to shape, and no
+	// source says how: the targets are answered without one that cannot be
+	// read, and say so.
+	var missing []string
+
+	for what, read := range map[string]func(context.Context) (json.RawMessage, error){
+		"schedules": a.client.MacroSchedules, "templates": a.client.MacroTemplates,
+	} {
+		given, readErr := a.passedOn(ctx, read)
+		if readErr != nil {
+			missing = append(missing, "the "+what+" of the targets could not be read: "+readErr.Error())
+
+			continue
+		}
+
+		if what == "schedules" {
+			out.Schedules = given
+		} else {
+			out.Templates = given
+		}
+	}
+
+	slices.Sort(missing)
+	out.Warning = strings.Join(missing, "; ")
+
+	return nil, out, nil
+}
+
+// passedOn is an answer of Cronometer's that a tool gives on as it came.
+func (account) passedOn(
+	ctx context.Context,
+	read func(context.Context) (json.RawMessage, error),
+) (any, error) {
+	raw, err := read(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return loose(raw)
+}
+
+func (a account) aim(ctx context.Context, _ *mcp.CallToolRequest, input aimed) (*mcp.CallToolResult, aims, error) {
+	err := a.client.SetTargets(ctx, cronometer.FixedTargets{
+		Protein: input.ProteinG, Fat: input.FatG, NetCarbs: input.NetCarbsG, WeightGoal: input.WeightGoalPerWeek,
+		SodiumMin: input.SodiumMgMin, SodiumMax: input.SodiumMgMax,
+	})
+	if err != nil {
+		return nil, aims{}, fmt.Errorf("setting the targets: %w", err)
+	}
+
+	return nil, a.afterSetting(ctx, "the targets are set"), nil
+}
+
+func (a account) split(ctx context.Context, _ *mcp.CallToolRequest, input shares) (*mcp.CallToolResult, aims, error) {
+	if err := a.client.SetShares(ctx, input.ProteinPct, input.CarbsPct, input.FatPct); err != nil {
+		return nil, aims{}, fmt.Errorf("setting the shares: %w", err)
+	}
+
+	return nil, a.afterSetting(ctx, "the shares are set"), nil
 }
 
 func (a account) update(ctx context.Context, _ *mcp.CallToolRequest, input updated) (*mcp.CallToolResult, done, error) {

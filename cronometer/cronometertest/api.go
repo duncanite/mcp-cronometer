@@ -130,6 +130,15 @@ type Remembered struct {
 	Count     int64
 }
 
+// Target is what the account aims at of a nutrient, as the API keeps it.
+type Target struct {
+	ID      int64    `json:"id"`
+	Min     *float64 `json:"min"`
+	Max     *float64 `json:"max"`
+	Visible bool     `json:"vis"`
+	Custom  bool     `json:"custom"`
+}
+
 // ImportJob is the id the API gives the reading of a list of ingredients.
 const ImportJob = "69326e05-6f0e-4227-bd13-7a21e0fee9d6"
 
@@ -205,6 +214,25 @@ type API struct {
 	// FoodAnswers, when it is not zero, is the id the route that makes and
 	// changes a food answers with, in place of the food's.
 	FoodAnswers int64
+	// Targets is the account's targets, in the order the API gives them.
+	Targets []Target
+	// PrefRefused, when it is not empty, is the preference the API refuses
+	// to set.
+	PrefRefused string
+	// SettingAnswers, when it is not empty, is the result the API answers
+	// with when it sets a preference or a target, in place of its success.
+	SettingAnswers string
+	// PrefsAsNumbers has the API keep a preference that is a number as one,
+	// and give 150 where it was sent "150.0".
+	PrefsAsNumbers bool
+	// PrefTakenAndRefused, when it is not empty, is the preference the API
+	// sets and answers that it did not, once.
+	PrefTakenAndRefused string
+	// PrefRefusedOnce is the preference the API refuses to set, once.
+	PrefRefusedOnce string
+	// Forgetful has the API answer that it set a preference, or a target,
+	// and keep what it had.
+	Forgetful bool
 	// Import is what the API reads a list of ingredients as; see Import.
 	Import Import
 	// DeletionAnswers, when it is not nil, is what the route that deletes a
@@ -480,29 +508,34 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	route, known := map[string]func(map[string]any) map[string]any{
-		"/api/v2/find_food":             a.findFood,
-		"/api/v2/get_foods":             a.getFoods,
-		"/api/v2/get_nutrients":         a.getNutrients,
-		"/api/v2/get_profile":           a.getProfile,
-		"/api/v2/get_diary":             a.getDiary,
-		"/api/v2/add_serving":           a.addServing,
-		"/api/v2/edit_serving":          a.editServing,
-		"/api/v2/get_nutrition_scores":  a.getScores,
-		"/api/v2/set_complete":          a.setComplete,
-		"/api/v2/get_activity_forest":   a.getActivityForest,
-		"/api/v2/all_legacy_activities": a.getLegacyActivities,
-		"/api/v2/add_exercise":          a.addExercise,
-		"/api/v2/get_metrics":           a.getMetrics,
-		"/api/v2/get_biometrics":        a.getBiometrics,
-		"/api/v2/add_biometric":         a.addBiometric,
-		"/api/v2/get_recent_foods":      a.getRecentFoods,
-		"/api/v2/get_food":              a.getFood,
-		"/api/v2/add_food":              a.addFood,
-		"/api/v2/del_food":              a.delFood,
-		"/api/v2/delete_recent_foods":   a.deleteRecentFoods,
-		"/api/v2/import_recipe":         a.importRecipe,
-		"/api/v2/poll_async_result":     a.pollAsyncResult,
-		"/api/v2/copy":                  a.copyDay,
+		"/api/v2/find_food":                  a.findFood,
+		"/api/v2/get_foods":                  a.getFoods,
+		"/api/v2/get_nutrients":              a.getNutrients,
+		"/api/v2/get_profile":                a.getProfile,
+		"/api/v2/get_diary":                  a.getDiary,
+		"/api/v2/add_serving":                a.addServing,
+		"/api/v2/edit_serving":               a.editServing,
+		"/api/v2/get_nutrition_scores":       a.getScores,
+		"/api/v2/set_complete":               a.setComplete,
+		"/api/v2/get_activity_forest":        a.getActivityForest,
+		"/api/v2/all_legacy_activities":      a.getLegacyActivities,
+		"/api/v2/add_exercise":               a.addExercise,
+		"/api/v2/get_metrics":                a.getMetrics,
+		"/api/v2/get_biometrics":             a.getBiometrics,
+		"/api/v2/add_biometric":              a.addBiometric,
+		"/api/v2/get_recent_foods":           a.getRecentFoods,
+		"/api/v2/get_food":                   a.getFood,
+		"/api/v2/add_food":                   a.addFood,
+		"/api/v2/del_food":                   a.delFood,
+		"/api/v2/delete_recent_foods":        a.deleteRecentFoods,
+		"/api/v2/import_recipe":              a.importRecipe,
+		"/api/v2/poll_async_result":          a.pollAsyncResult,
+		"/api/v2/set_pref":                   a.setPref,
+		"/api/v2/get_targets":                a.getTargets,
+		"/api/v2/edit_target":                a.editTarget,
+		"/api/v2/get_macro_schedules":        a.getMacroSchedules,
+		"/api/v2/get_macro_target_templates": a.getMacroTemplates,
+		"/api/v2/copy":                       a.copyDay,
 	}[r.URL.Path]
 	if !known {
 		w.WriteHeader(http.StatusNotFound)
@@ -817,6 +850,104 @@ func (a *API) importing() map[string]any {
 	}
 
 	return job
+}
+
+// setPref sets a preference, which the API keeps as the text it is sent.
+func (a *API) setPref(body map[string]any) map[string]any {
+	key, isKey := body["key"].(string)
+	value, isValue := body["val"].(string)
+
+	switch {
+	case !isKey || !isValue:
+		return refuse("Not a preference")
+	case key == a.PrefRefused:
+		return refuse("Not that one")
+	case key == a.PrefRefusedOnce:
+		a.PrefRefusedOnce = ""
+
+		return refuse("Not this time")
+	case key == a.PrefTakenAndRefused:
+		a.PrefTakenAndRefused = ""
+		a.Prefs[key] = value
+
+		return refuse("Not taken")
+	case a.Forgetful:
+	case a.PrefsAsNumbers:
+		a.Prefs[key] = json.Number(strings.TrimSuffix(value, ".0"))
+	default:
+		a.Prefs[key] = value
+	}
+
+	return map[string]any{"result": a.set(), "messages": []any{}}
+}
+
+// set is the result the API answers with when it set something.
+func (a *API) set() string {
+	if a.SettingAnswers != "" {
+		return a.SettingAnswers
+	}
+
+	return resultOK
+}
+
+func (a *API) getTargets(map[string]any) map[string]any {
+	targets := a.Targets
+	if targets == nil {
+		targets = []Target{}
+	}
+
+	return map[string]any{"result": resultOK, "targets": targets}
+}
+
+// editTarget takes the place of a nutrient's target, whole: a bound left
+// out, or null, is one the target no longer has. The target's custom comes
+// under the name cus.
+func (a *API) editTarget(body map[string]any) map[string]any {
+	visible, isBool := body["vis"].(bool)
+	custom, isCustom := body["cus"].(bool)
+
+	if !isBool || !isCustom {
+		return refuse("Not a target")
+	}
+
+	bound := func(key string) *float64 {
+		if body[key] == nil {
+			return nil
+		}
+
+		value := float(body[key])
+
+		return &value
+	}
+
+	target := Target{ID: integer(body["id"]), Min: bound("min"), Max: bound("max"), Visible: visible, Custom: custom}
+
+	if a.Forgetful {
+		return map[string]any{"result": a.set()}
+	}
+
+	for index, kept := range a.Targets {
+		if kept.ID == target.ID {
+			a.Targets[index] = target
+
+			return map[string]any{"result": a.set()}
+		}
+	}
+
+	a.Targets = append(a.Targets, target)
+
+	return map[string]any{"result": a.set()}
+}
+
+func (*API) getMacroSchedules(map[string]any) map[string]any {
+	return map[string]any{"result": resultOK, "schedules": []map[string]any{{"dayOfWeek": 1, "templateId": 7}}}
+}
+
+func (*API) getMacroTemplates(map[string]any) map[string]any {
+	// An id past what a float holds exactly, as Cronometer's may be.
+	return map[string]any{"result": resultOK, "templates": []map[string]any{
+		{"id": json.Number("9007199254740993"), "name": "Rest day"},
+	}}
 }
 
 // quantityLed is a measure's name that starts with how many it is.

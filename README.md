@@ -38,6 +38,9 @@ publish that API, and nothing here was checked against Cronometer's servers:
 | `biometric_metrics` | What an account can measure of its body, weight and body fat among them, each with its units. |
 | `biometrics` | The readings of one biometric from a day to another. |
 | `add_biometric` | Record a reading of a biometric in the diary. |
+| `targets` | What the account aims at: its targets of protein, carbohydrates and fat, in grams or as shares of energy, its weight goal, and its target of every nutrient. |
+| `set_macro_targets` | Set the account's targets in grams of protein, fat and net carbohydrates, its weight goal a week, or its sodium. |
+| `set_macro_split` | Set the shares of the day's energy the account aims to take from protein, carbohydrates and fat. |
 | `remove_entries` | Remove entries of any kind from a day of the diary: all of those named, or none. |
 
 An exercise is logged with the energy it burned, which Cronometer
