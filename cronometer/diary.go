@@ -260,7 +260,7 @@ func (c *Client) read(ctx context.Context, day Day) (*diaryAnswer, error) {
 
 	var answer diaryAnswer
 
-	err := c.call(ctx, "/api/v2/get_diary", firstRevision, map[string]any{"day": day.wire()}, &answer)
+	err := c.ask(ctx, "/api/v2/get_diary", map[string]any{"day": day.wire()}, &answer)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func (c *Client) prefs(ctx context.Context) (map[string]string, error) {
 		Prefs []map[string]json.RawMessage `json:"prefs"`
 	}
 
-	err := c.call(ctx, "/api/v2/get_profile", firstRevision, nil, &answer)
+	err := c.ask(ctx, "/api/v2/get_profile", nil, &answer)
 	if err != nil {
 		return nil, err
 	}

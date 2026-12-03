@@ -60,7 +60,7 @@ func (c *Client) Nutrition(ctx context.Context, day Day) (Nutrition, error) {
 
 	// The route scores the servings it is given; the application sends
 	// these two days with them, whatever the day.
-	err = c.call(ctx, "/api/v2/get_nutrition_scores", firstRevision, map[string]any{
+	err = c.ask(ctx, "/api/v2/get_nutrition_scores", map[string]any{
 		"startDay":    "1900-1-1",
 		"endDay":      "1900-1-1",
 		"servingIds":  servings,

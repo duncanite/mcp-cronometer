@@ -107,7 +107,7 @@ func (c *Client) rows(ctx context.Context) ([]targetAnswer, error) {
 		Targets []targetAnswer `json:"targets"`
 	}
 
-	err := c.call(ctx, "/api/v2/get_targets", firstRevision, nil, &answer)
+	err := c.ask(ctx, "/api/v2/get_targets", nil, &answer)
 	if err != nil {
 		return nil, err
 	}
@@ -593,12 +593,12 @@ func (c *Client) MacroTemplates(ctx context.Context) (json.RawMessage, error) {
 	return c.raw(ctx, "/api/v2/get_macro_target_templates", nil)
 }
 
-// raw is an answer as it came, for a route whose answer this client does
-// not read into.
+// raw is an answer as it came, for a route that reads the account and
+// whose answer this client does not read into.
 func (c *Client) raw(ctx context.Context, route string, payload map[string]any) (json.RawMessage, error) {
 	var answer json.RawMessage
 
-	if err := c.call(ctx, route, firstRevision, payload, &answer); err != nil {
+	if err := c.ask(ctx, route, payload, &answer); err != nil {
 		return nil, err
 	}
 

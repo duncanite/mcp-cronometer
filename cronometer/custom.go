@@ -469,7 +469,7 @@ func (c *Client) custom(ctx context.Context, foodID int64) (map[string]any, erro
 func (c *Client) whole(ctx context.Context, foodID int64) (map[string]any, error) {
 	var raw json.RawMessage
 
-	err := c.call(ctx, "/api/v2/get_food", firstRevision, map[string]any{"id": foodID}, &raw)
+	err := c.ask(ctx, "/api/v2/get_food", map[string]any{"id": foodID}, &raw)
 	if err != nil {
 		return nil, err
 	}

@@ -46,6 +46,14 @@ const (
 	// resultDone is what a route that changes the account says when it
 	// did, where it has nothing else to answer.
 	resultDone = "SUCCESS"
+	// The first protocol's bodies are JSON that the application labels as
+	// text; the second's are labelled JSON.
+	contentType = "Content-Type"
+	textBody    = "text/plain; charset=utf-8"
+	jsonBody    = "application/json; charset=utf-8"
+	// sentTwice is the header by which a request says that sending it
+	// twice does what sending it once does.
+	sentTwice = "Idempotency-Key"
 	// The revisions of the routes, as the application calls them.
 	loginRevision = 2
 	firstRevision = 1
@@ -112,6 +120,14 @@ type Options struct {
 	// HTTP is the client every request goes through; nil is
 	// http.DefaultClient. Its redirects are not its own: a Client follows
 	// none.
+	//
+	// A Client sends each request once. One that reads the account and
+	// changes nothing of it has an Idempotency-Key of no value in its
+	// header, which is net/http's rule for a request that may be sent
+	// twice and sends no header: sending it again when it failed is this
+	// client's transport's to do. A request that changes the account has
+	// no such key, and a transport that sent it twice could make the
+	// change twice.
 	HTTP *http.Client
 }
 
@@ -230,14 +246,37 @@ type verdict struct {
 
 // call sends one request of the application's first protocol, a POST whose
 // body carries the session, and decodes the answer into into. A session
-// Cronometer no longer knows is asked for again, once.
+// Cronometer no longer knows is asked for again, once. The request is sent
+// as one that changes the account: nothing says it may be sent twice.
 func (c *Client) call(ctx context.Context, route string, revision int, payload map[string]any, into any) error {
+	return c.under(ctx, http.Header{contentType: {textBody}}, route, revision, payload, into)
+}
+
+// ask is call for a request that reads the account and changes nothing of
+// it, which says so of itself: a transport that sends again a request that
+// failed may send this one again.
+func (c *Client) ask(ctx context.Context, route string, payload map[string]any, into any) error {
+	// With no value: net/http, and a transport that goes by its rule, read
+	// the header's presence, and nothing of it is sent.
+	return c.under(ctx, http.Header{contentType: {textBody}, sentTwice: nil}, route, firstRevision, payload, into)
+}
+
+// under is one request of the first protocol under the session, with one
+// renewal of a session Cronometer no longer knows.
+func (c *Client) under(
+	ctx context.Context,
+	header http.Header,
+	route string,
+	revision int,
+	payload map[string]any,
+	into any,
+) error {
 	current, fresh, err := c.session(ctx, "")
 	if err != nil {
 		return err
 	}
 
-	err = c.post(ctx, route, revision, payload, current, into)
+	err = c.post(ctx, header, route, revision, payload, current, into)
 
 	var refused *refusedError
 	if fresh || !errors.As(err, &refused) || !refused.stale {
@@ -248,7 +287,7 @@ func (c *Client) call(ctx context.Context, route string, revision int, payload m
 		return err
 	}
 
-	return c.post(ctx, route, revision, payload, current, into)
+	return c.post(ctx, header, route, revision, payload, current, into)
 }
 
 // session is the session to send, and whether it was asked for just now.
@@ -301,7 +340,7 @@ func (c *Client) login(ctx context.Context, credentials Credentials) (session, e
 
 	var answer granted
 
-	err := c.exchange(ctx, http.MethodPost, route, nil, map[string]any{
+	err := c.exchange(ctx, http.MethodPost, route, http.Header{contentType: {textBody}}, map[string]any{
 		"email":    credentials.Email,
 		"password": credentials.Password,
 		// The route writes a time zone it is given into the account: null
@@ -374,6 +413,7 @@ func identity(current session) map[string]any {
 // revision of the route. A payload's own config is sent with the revision.
 func (c *Client) post(
 	ctx context.Context,
+	header http.Header,
 	route string,
 	revision int,
 	payload map[string]any,
@@ -394,7 +434,7 @@ func (c *Client) post(
 	body["auth"] = identity(current)
 	body["lastSeen"] = 0
 
-	return c.exchange(ctx, http.MethodPost, route, nil, body, into)
+	return c.exchange(ctx, http.MethodPost, route, header, body, into)
 }
 
 // destroy sends the one request of the application's second protocol this
@@ -408,6 +448,7 @@ func (c *Client) destroy(ctx context.Context, route string, body any) error {
 	send := func() error {
 		return c.exchange(ctx, http.MethodDelete, "/api/v3/user/"+strconv.FormatInt(current.user, 10)+route,
 			http.Header{
+				contentType:                {jsonBody},
 				"X-Crono-Session":          {current.token},
 				"X-Crono-App-Os":           {"android"},
 				"X-Crono-App-Build-Number": {appBuild},
@@ -429,10 +470,8 @@ func (c *Client) destroy(ctx context.Context, route string, body any) error {
 	return send()
 }
 
-// exchange sends one request whose body is JSON and decodes the answer
-// when into is not nil. The first protocol's bodies are JSON that the
-// application labels as text; the second's, which carries headers of its
-// own, are labelled JSON.
+// exchange sends one request whose body is JSON, under the header given,
+// and decodes the answer when into is not nil.
 func (c *Client) exchange(
 	ctx context.Context,
 	method, route string,
@@ -444,14 +483,7 @@ func (c *Client) exchange(
 		return fmt.Errorf("%w: the body for %s: %w", ErrArgument, route, err)
 	}
 
-	labelled := http.Header{"Content-Type": {"text/plain; charset=utf-8"}}
-
-	if header != nil {
-		maps.Copy(labelled, header)
-		labelled.Set("Content-Type", "application/json; charset=utf-8")
-	}
-
-	return c.send(ctx, method, route, labelled, raw, into)
+	return c.send(ctx, method, route, header, raw, into)
 }
 
 // send sends one request and decodes the answer when into is not nil.
@@ -516,7 +548,7 @@ func (c *Client) upload(ctx context.Context, fields func(current session) ([][2]
 		}
 
 		return c.send(ctx, http.MethodPost, route,
-			http.Header{"Content-Type": {form.FormDataContentType()}}, body.Bytes(), into)
+			http.Header{contentType: {form.FormDataContentType()}}, body.Bytes(), into)
 	}
 
 	err = post()
