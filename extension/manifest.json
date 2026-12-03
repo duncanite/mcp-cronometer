@@ -3,8 +3,8 @@
   "name": "mcp-cronometer",
   "display_name": "Cronometer",
   "version": "0.0.0",
-  "description": "Read and keep a Cronometer food diary.",
-  "long_description": "Gives Claude one person's Cronometer account: the food diary, Cronometer's food database, and what was consumed of each nutrient. It talks to the API Cronometer's mobile application uses, which Cronometer does not publish.",
+  "description": "Read and keep a Cronometer diary.",
+  "long_description": "Gives Claude one person's Cronometer account: the diary, with its foods, exercises, notes and biometrics, Cronometer's food database, the foods and recipes the account makes of its own, what was consumed of each nutrient, the account's targets, and its fasts. It talks to the API Cronometer's mobile application uses, which Cronometer does not publish.",
   "author": {
     "name": "Duncanite",
     "url": "https://github.com/duncanite"
@@ -41,8 +41,44 @@
       "description": "Search Cronometer's foods, the account's own among them, best match first."
     },
     {
+      "name": "recent_foods",
+      "description": "The foods the account logged lately, the latest first, each with the serving last chosen of it."
+    },
+    {
+      "name": "frequent_foods",
+      "description": "The foods the account logs most often, the most often first, each with the serving last chosen of it."
+    },
+    {
       "name": "food",
       "description": "A food's measures and nutrients."
+    },
+    {
+      "name": "add_custom_food",
+      "description": "Make a food of the account's own from what its label says one serving holds. Answers with the food as food does."
+    },
+    {
+      "name": "update_custom_food",
+      "description": "Change a food the account made: its name, its serving, what a serving holds, its barcodes. Every diary entry that has the food follows."
+    },
+    {
+      "name": "delete_custom_food",
+      "description": "Retire a food the account made: it leaves the searches, and stays in the diary entries that have it."
+    },
+    {
+      "name": "add_recipe",
+      "description": "Make a recipe of the account's own from foods and their weights: it holds what they hold. Answers with the recipe as food does."
+    },
+    {
+      "name": "update_recipe",
+      "description": "Change a recipe the account made: its name, its ingredients, its serving, its notes. Every diary entry that has the recipe follows."
+    },
+    {
+      "name": "import_recipe",
+      "description": "Have Cronometer read ingredients written as one would write them, match each line to a food and a weight, and make a recipe of those it matched. Its matches are guesses: show them."
+    },
+    {
+      "name": "delete_recipe",
+      "description": "Retire a recipe or a saved meal the account made, which keeps the diary entries that have it; or delete it forever, and those entries with it."
     },
     {
       "name": "add_entry",
@@ -53,8 +89,64 @@
       "description": "Change a food entry's amount or measure, or move it to another diary group."
     },
     {
+      "name": "add_note",
+      "description": "Write a note in a day of the diary."
+    },
+    {
+      "name": "update_note",
+      "description": "Replace the text of a note of the diary."
+    },
+    {
+      "name": "set_day_complete",
+      "description": "Mark a day of the diary as complete, or as not complete."
+    },
+    {
+      "name": "copy_day",
+      "description": "Add a day's entries to another day of the diary. What that day already has stays: copying twice logs everything twice."
+    },
+    {
+      "name": "search_activities",
+      "description": "Search the activities an exercise can be logged as, by words of their name."
+    },
+    {
+      "name": "add_exercise",
+      "description": "Log an exercise in the diary, with the energy it burned."
+    },
+    {
+      "name": "biometric_metrics",
+      "description": "What an account can measure of its body, weight and body fat among them, each with its units."
+    },
+    {
+      "name": "biometrics",
+      "description": "The readings of one biometric from a day to another."
+    },
+    {
+      "name": "add_biometric",
+      "description": "Record a reading of a biometric in the diary."
+    },
+    {
+      "name": "targets",
+      "description": "What the account aims at: its targets of protein, carbohydrates and fat, in grams or as shares of energy, its weight goal, and its target of every nutrient."
+    },
+    {
+      "name": "set_macro_targets",
+      "description": "Set the account's targets in grams of protein, fat and net carbohydrates, its weight goal a week, or its sodium. These are the person's real targets: read them with targets first, and confirm the new ones."
+    },
+    {
+      "name": "set_macro_split",
+      "description": "Set the shares of the day's energy the account aims to take from protein, carbohydrates and fat. These are the person's real targets: read them with targets first, and confirm the new ones."
+    },
+    {
+      "name": "fasts",
+      "description": "The account's fasts from a day to another."
+    },
+    {
+      "name": "fasting_stats",
+      "description": "What Cronometer sums the account's fasts up as."
+    },
+    {
       "name": "remove_entries",
-      "description": "Remove food entries from a day of the diary: all of those named, or none."
+      "description": "Remove entries of any kind from a day of the diary: all of those named, or none."
     }
   ],
   "user_config": {

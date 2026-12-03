@@ -61,6 +61,13 @@ type Food struct {
 	// Nutrients is what 100 grams of the food hold, or one serving of a
 	// food whose measures count servings.
 	Nutrients []Content
+	// Ingredients is what a recipe is made of; none for any other food, and
+	// for a recipe Cronometer gave without them.
+	Ingredients []Ingredient
+
+	// translation is the id of the food's name, which a recipe keeps of
+	// each ingredient; zero for a food that has none.
+	translation int64
 }
 
 // measureAnswer is a measure on the wire.
@@ -78,14 +85,28 @@ type amountAnswer struct {
 	Amount float64 `json:"amount"`
 }
 
+// translationAnswer is a name of a food, in a language, on the wire.
+type translationAnswer struct {
+	TranslationID int64 `json:"translationId"`
+}
+
+// ingredientAnswer is an ingredient of a recipe on the wire.
+type ingredientAnswer struct {
+	FoodID    int64   `json:"foodId"`
+	Grams     float64 `json:"grams"`
+	MeasureID int64   `json:"measureId"`
+}
+
 // foodAnswer is a food on the wire.
 type foodAnswer struct {
-	ID               int64           `json:"id"`
-	Name             string          `json:"name"`
-	Source           string          `json:"source"`
-	DefaultMeasureID int64           `json:"defaultMeasureId"`
-	Measures         []measureAnswer `json:"measures"`
-	Nutrients        []amountAnswer  `json:"nutrients"`
+	ID               int64               `json:"id"`
+	Name             string              `json:"name"`
+	Source           string              `json:"source"`
+	DefaultMeasureID int64               `json:"defaultMeasureId"`
+	Measures         []measureAnswer     `json:"measures"`
+	Nutrients        []amountAnswer      `json:"nutrients"`
+	Translations     []translationAnswer `json:"translations"`
+	Ingredients      []ingredientAnswer  `json:"ingredients"`
 }
 
 // hitAnswer is a food a search found, on the wire.
@@ -202,6 +223,14 @@ func (f *foodAnswer) food(catalogue map[int64]Nutrient) Food {
 		food.Measures = append(food.Measures, measure)
 	}
 
+	if len(f.Translations) != 0 {
+		food.translation = f.Translations[0].TranslationID
+	}
+
+	for _, given := range f.Ingredients {
+		food.Ingredients = append(food.Ingredients, Ingredient(given))
+	}
+
 	for _, given := range f.Nutrients {
 		named, ok := catalogue[given.ID]
 		if !ok {
@@ -245,7 +274,7 @@ func (c *Client) catalogue(ctx context.Context) (map[int64]Nutrient, error) {
 	// What is read of the answer is the catalogue, not that day's amounts,
 	// so the day is not cut by the account's zone, which it may not have.
 	err := c.call(ctx, "/api/v2/get_nutrients", firstRevision, map[string]any{
-		"day": dayOf(time.Now().UTC()).wire(), //nolint:goconst // a field of the wire, not a value of the program
+		"day": dayOf(time.Now().UTC()).wire(),
 	}, &answer)
 	if err != nil {
 		return nil, err

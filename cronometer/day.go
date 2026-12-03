@@ -33,11 +33,23 @@ func dayOf(at time.Time) Day {
 // String writes the day as ParseDay reads it.
 func (d Day) String() string { return fmt.Sprintf("%04d-%02d-%02d", d.year, d.month, d.day) }
 
+// Add is the day that many days after d, or before it when days is
+// negative.
+func (d Day) Add(days int) Day {
+	return dayOf(time.Date(d.year, d.month, d.day+days, 0, 0, 0, 0, time.UTC))
+}
+
 // IsZero is whether d is no day.
 func (d Day) IsZero() bool { return d == Day{} }
 
 // wire is the day as the API writes it, with no leading zero.
 func (d Day) wire() string { return fmt.Sprintf("%d-%d-%d", d.year, d.month, d.day) }
+
+// before is whether d is an earlier day than other.
+func (d Day) before(other Day) bool {
+	return d.year < other.year || d.year == other.year && (d.month < other.month ||
+		d.month == other.month && d.day < other.day)
+}
 
 // Clock is a time of day, to the second. Its zero value is midnight.
 type Clock struct {

@@ -57,6 +57,9 @@ func connected(t *testing.T) (*cronometer.Client, *cronometertest.API) {
 	return cronometer.New(account(), cronometer.Options{BaseURL: api.URL, HTTP: api.Client()}), api
 }
 
+// serving names a serving by its id.
+func serving(id string) cronometer.Ref { return cronometer.Ref{Kind: cronometer.KindServing, ID: id} }
+
 func day(t *testing.T, text string) cronometer.Day {
 	t.Helper()
 
@@ -239,7 +242,7 @@ func TestSessionRenewed(t *testing.T) {
 	// session is forgotten between that read and the removal.
 	api.ExpireBefore(http.MethodDelete)
 
-	if err := client.Remove(t.Context(), day(t, march7), logged); err != nil {
+	if err := client.Remove(t.Context(), day(t, march7), serving(logged)); err != nil {
 		t.Fatalf("second protocol, after the session was forgotten: %v", err)
 	}
 
@@ -288,7 +291,7 @@ func TestNoRedirect(t *testing.T) {
 
 	api.RedirectTo(http.MethodDelete, other.URL)
 
-	if err := client.Remove(t.Context(), day(t, march7), logged); !errors.Is(err, cronometer.ErrRefused) {
+	if err := client.Remove(t.Context(), day(t, march7), serving(logged)); !errors.Is(err, cronometer.ErrRefused) {
 		t.Fatalf("a removal that is redirected: %v", err)
 	}
 
@@ -501,7 +504,7 @@ func TestDiary(t *testing.T) {
 	api.Log(march7Wire, map[string]any{
 		"foodId": cronometertest.StewID, "measureId": cronometertest.StewServingID, "grams": 2, "order": 3<<16 | 1,
 	})
-	api.Log(march7Wire, map[string]any{"type": "Note", "name": "felt fine", "order": 3<<16 | 2})
+	api.Log(march7Wire, map[string]any{"type": "Photo", "name": "felt fine", "order": 3<<16 | 2})
 	api.Log(march7Wire, map[string]any{"foodId": 9, "measureId": 1, "grams": 10, "order": 4<<16 | 1})
 
 	diary, err := client.Diary(t.Context(), day(t, march7))
@@ -531,9 +534,10 @@ func TestDiary(t *testing.T) {
 		t.Fatalf("a serving in servings: %+v %+v", servings, servings.Macros)
 	}
 
-	note := cronometer.Entry{Kind: "Note", Name: "felt fine", Group: 3}
-	if diary.Entries[2] != note {
-		t.Fatalf("a note: %+v", diary.Entries[2])
+	// A kind this client does not know is listed, and has no id.
+	photo := cronometer.Entry{Kind: "Photo", Name: "felt fine", Group: 3}
+	if diary.Entries[2] != photo {
+		t.Fatalf("an entry of an unknown kind: %+v", diary.Entries[2])
 	}
 
 	if unknown := diary.Entries[3]; unknown.Name != "" || unknown.Macros != nil || unknown.FoodID != 9 {
@@ -716,8 +720,8 @@ func TestChange(t *testing.T) {
 	}
 }
 
-// TestRemove: the servings named are removed, sent whole with their meta
-// as text; one that is no serving of the day removes nothing; a removal
+// TestRemove: the entries named are removed, sent whole with their meta as
+// text; one that is no entry of the day removes nothing; a removal
 // Cronometer answered and did not make is ErrAnswer.
 func TestRemove(t *testing.T) {
 	t.Parallel()
@@ -730,9 +734,9 @@ func TestRemove(t *testing.T) {
 	first := api.Log(march7Wire, withMeta)
 	second := api.Log(march7Wire, oats(2, 10))
 	third := api.Log(march7Wire, oats(2, 20))
-	api.Log(march7Wire, map[string]any{"type": "Note", "name": "kept"})
+	api.Log(march7Wire, map[string]any{"type": "Note", "text": "kept"})
 
-	err := client.Remove(t.Context(), day(t, march7), first, "12")
+	err := client.Remove(t.Context(), day(t, march7), serving(first), serving("12"))
 	if !errors.Is(err, cronometer.ErrArgument) || len(api.Entries(march7Wire)) != 4 {
 		t.Fatalf("an id that is no serving: %v, %d entries left", err, len(api.Entries(march7Wire)))
 	}
@@ -741,7 +745,7 @@ func TestRemove(t *testing.T) {
 		t.Fatalf("no id: %v", err)
 	}
 
-	if err = client.Remove(t.Context(), day(t, march7), first, third); err != nil {
+	if err = client.Remove(t.Context(), day(t, march7), serving(first), serving(third)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -750,31 +754,273 @@ func TestRemove(t *testing.T) {
 		t.Fatalf("left: %v", left)
 	}
 
-	var removal cronometertest.Request
-
-	for _, request := range api.Requests() {
-		if request.Method == http.MethodDelete {
-			removal = request
-		}
-	}
-
-	sent := at[[]any](t, body(t, removal), "diaryEntries")
+	sent := removal(t, api)
 
 	entry, isObject := sent[0].(map[string]any)
 	if !isObject {
 		t.Fatalf("the removal's first entry is %v", sent[0])
 	}
 
-	if removal.Path != "/api/v3/user/4242/diary-entries" || removal.Header.Get("X-Crono-Session") != "session-1" ||
-		removal.Header.Get("X-Crono-App-Build-Number") != "2807" || len(sent) != 2 ||
-		entry["meta"] != `{"photo":7}` || entry["servingId"] != json.Number(first) {
-		t.Fatalf("the removal: %s %v %v", removal.Path, removal.Header, sent)
+	// An entry goes back as the diary gave it, its day with the zeros a
+	// request does not write.
+	if len(sent) != 2 || entry["meta"] != `{"photo":7}` || entry["servingId"] != json.Number(first) ||
+		entry["day"] != march7 {
+		t.Fatalf("the removal: %v", sent)
 	}
 
 	api.KeepOnRemove = true
 
-	if err = client.Remove(t.Context(), day(t, march7), second); !errors.Is(err, cronometer.ErrAnswer) {
+	if err = client.Remove(t.Context(), day(t, march7), serving(second)); !errors.Is(err, cronometer.ErrAnswer) {
 		t.Fatalf("a removal answered and not made: %v", err)
+	}
+}
+
+// removal is the entries the last removal sent, after holding its request
+// to the second protocol's rule.
+func removal(t *testing.T, api *cronometertest.API) []any {
+	t.Helper()
+
+	var last cronometertest.Request
+
+	for _, request := range api.Requests() {
+		if request.Method == http.MethodDelete {
+			last = request
+		}
+	}
+
+	// The second protocol's bodies are labelled as the JSON they are, where
+	// the first's are labelled as text.
+	if last.Path != "/api/v3/user/4242/diary-entries" || last.Header.Get("X-Crono-Session") != "session-1" ||
+		last.Header.Get("X-Crono-App-Build-Number") != "2807" ||
+		last.Header.Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("the removal: %s %v", last.Path, last.Header)
+	}
+
+	return at[[]any](t, body(t, last), "diaryEntries")
+}
+
+// TestRemoveKinds: an entry of any kind is removed by its kind and its id,
+// a note and a biometric with the id under the name id, which the removal
+// keys them by; an id is an entry's among those of its kind alone.
+func TestRemoveKinds(t *testing.T) {
+	t.Parallel()
+
+	client, api := connected(t)
+
+	// The same id, under four kinds.
+	const shared = "77"
+
+	api.Log(march7Wire, map[string]any{"type": "Serving", "servingId": shared, "foodId": cronometertest.OatsID})
+	api.Log(march7Wire, map[string]any{
+		"type": "Exercise", "exerciseId": shared, "activityId": 1342, "minutes": 30, "calories": -123,
+		"meta": map[string]any{},
+	})
+	api.Log(march7Wire, map[string]any{"type": "Note", "noteId": shared, "text": "a note", "meta": map[string]any{}})
+	api.Log(march7Wire, map[string]any{
+		"type": "Biometric", "biometricId": shared, "metricId": 1, "unitId": 2, "amount": 70.5,
+	})
+
+	diary, err := client.Diary(t.Context(), day(t, march7))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(diary.Entries) != 4 {
+		t.Fatalf("entries: %+v", diary.Entries)
+	}
+
+	exercise, note, biometric := diary.Entries[1], diary.Entries[2], diary.Entries[3]
+
+	if exercise.Ref() != (cronometer.Ref{Kind: cronometer.KindExercise, ID: shared}) ||
+		exercise.ActivityID != 1342 || exercise.Minutes != 30 || exercise.Burned != 123 {
+		t.Fatalf("the exercise: %+v", exercise)
+	}
+
+	if note.Ref() != (cronometer.Ref{Kind: cronometer.KindNote, ID: shared}) || note.Text != "a note" {
+		t.Fatalf("the note: %+v", note)
+	}
+
+	if biometric.Ref() != (cronometer.Ref{Kind: cronometer.KindBiometric, ID: shared}) ||
+		biometric.MetricID != 1 || biometric.UnitID != 2 || biometric.Value != 70.5 {
+		t.Fatalf("the biometric: %+v", biometric)
+	}
+
+	unknown := cronometer.Ref{Kind: "Photo", ID: shared}
+	if err = client.Remove(t.Context(), day(t, march7), unknown); !errors.Is(err, cronometer.ErrArgument) {
+		t.Fatalf("a kind the day has none of: %v", err)
+	}
+
+	if err = client.Remove(t.Context(), day(t, march7), note.Ref(), biometric.Ref()); err != nil {
+		t.Fatal(err)
+	}
+
+	left := api.Entries(march7Wire)
+	if len(left) != 2 || left[0]["type"] != "Serving" || left[1]["type"] != "Exercise" {
+		t.Fatalf("left after the note and the biometric: %v", left)
+	}
+
+	for _, sent := range removal(t, api) {
+		entry, isObject := sent.(map[string]any)
+		if !isObject {
+			t.Fatalf("a removal's entry is %v", sent)
+		}
+
+		_, byNote := entry["noteId"]
+		_, byBiometric := entry["biometricId"]
+
+		if entry["id"] != json.Number(shared) || byNote || byBiometric {
+			t.Fatalf("a note or a biometric is removed by id: %v", entry)
+		}
+	}
+
+	if err = client.Remove(t.Context(), day(t, march7), exercise.Ref()); err != nil {
+		t.Fatal(err)
+	}
+
+	left = api.Entries(march7Wire)
+	if len(left) != 1 || left[0]["type"] != "Serving" {
+		t.Fatalf("left after the exercise: %v", left)
+	}
+
+	sent := removal(t, api)
+
+	entry, isObject := sent[0].(map[string]any)
+	if !isObject || entry["exerciseId"] != json.Number(shared) || entry["meta"] != "{}" {
+		t.Fatalf("an exercise is removed whole, by its exerciseId: %v", sent)
+	}
+
+	// The removal is read back for every kind: one Cronometer answered and
+	// did not make is ErrAnswer, whatever was to be removed.
+	api.KeepOnRemove = true
+
+	for kind, kept := range map[string]map[string]any{
+		cronometer.KindNote:      {"type": "Note", "text": "kept"},
+		cronometer.KindBiometric: {"type": "Biometric", "metricId": 1, "unitId": 1, "amount": 70},
+		cronometer.KindExercise:  {"type": "Exercise", "activityId": 1342, "minutes": 5},
+	} {
+		named := cronometer.Ref{Kind: kind, ID: api.Log(march7Wire, kept)}
+
+		if err = client.Remove(t.Context(), day(t, march7), named); !errors.Is(err, cronometer.ErrAnswer) {
+			t.Errorf("a removal of a %s answered and not made: %v", kind, err)
+		}
+	}
+}
+
+// TestComplete: a day is marked complete, or not, by the rule's body.
+func TestComplete(t *testing.T) {
+	t.Parallel()
+
+	client, api := connected(t)
+
+	for _, complete := range []bool{true, false} {
+		if err := client.Complete(t.Context(), day(t, march7), complete); err != nil {
+			t.Fatal(err)
+		}
+
+		requests := api.Requests()
+
+		sent := body(t, requests[len(requests)-1])
+		if sent["day"] != march7Wire || sent["complete"] != complete || api.Completed[march7Wire] != complete {
+			t.Fatalf("marked %t: sent %v, the API has %v", complete, sent, api.Completed)
+		}
+	}
+
+	if err := client.Complete(t.Context(), cronometer.Day{}, true); !errors.Is(err, cronometer.ErrArgument) {
+		t.Fatalf("no day: %v", err)
+	}
+}
+
+// TestCopy: a day's entries are added to another, every group of it, and
+// what that day has stays; a day is not copied onto itself.
+func TestCopy(t *testing.T) {
+	t.Parallel()
+
+	client, api := connected(t)
+
+	api.Log("2026-3-6", oats(1, 40))
+	api.Log("2026-3-6", map[string]any{"type": "Note", "text": "copied"})
+	kept := api.Log(march7Wire, oats(2, 10))
+
+	if err := client.Copy(t.Context(), day(t, "2026-03-06"), day(t, march7)); err != nil {
+		t.Fatal(err)
+	}
+
+	requests := api.Requests()
+
+	sent := body(t, requests[len(requests)-1])
+	if group, has := sent["diaryGroupNumber"]; sent["from"] != "2026-3-6" || sent["to"] != march7Wire || !has ||
+		group != nil {
+		t.Fatalf("sent %v", sent)
+	}
+
+	onto := api.Entries(march7Wire)
+	if len(onto) != 3 || onto[0]["servingId"] != json.Number(kept) || onto[1]["grams"] != float64(40) ||
+		onto[2]["text"] != "copied" || len(api.Entries("2026-3-6")) != 2 {
+		t.Fatalf("the day copied onto: %v", onto)
+	}
+
+	made := len(api.Requests())
+
+	for name, days := range map[string][2]cronometer.Day{
+		"onto itself": {day(t, march7), day(t, march7)},
+		"from no day": {{}, day(t, march7)},
+		"onto no day": {day(t, march7), {}},
+	} {
+		if err := client.Copy(t.Context(), days[0], days[1]); !errors.Is(err, cronometer.ErrArgument) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	if got := len(api.Requests()); got != made {
+		t.Fatalf("%d requests for copies that cannot be made", got-made)
+	}
+}
+
+// TestRecent: the foods Cronometer remembers the account logging, the
+// latest first where the route gives the oldest first, each with the
+// serving remembered, read as a diary entry's is.
+func TestRecent(t *testing.T) {
+	t.Parallel()
+
+	client, api := connected(t)
+
+	if foods, err := client.Recent(t.Context()); err != nil || len(foods) != 0 {
+		t.Fatalf("an account that logged nothing: %v %v", foods, err)
+	}
+
+	api.Recent = []cronometertest.Remembered{
+		{FoodID: cronometertest.OatsID, MeasureID: cronometertest.OatsCupID, Grams: 80, Count: 5},
+		{FoodID: cronometertest.StewID, MeasureID: cronometertest.StewServingID, Grams: 1.5, Count: 9},
+		// A measure the food no longer has: read by the food's default one.
+		{FoodID: cronometertest.StewID, MeasureID: 99, Grams: 2, Count: 1},
+	}
+
+	foods, err := client.Recent(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []cronometer.Remembered{
+		{
+			FoodID:    cronometertest.StewID,
+			Name:      "Lentil stew",
+			Source:    "Custom",
+			Count:     1,
+			MeasureID: 99,
+			Amount:    2,
+			Servings:  true,
+		},
+		{
+			FoodID: cronometertest.StewID, Name: "Lentil stew", Source: "Custom", Count: 9,
+			MeasureID: cronometertest.StewServingID, Measure: "serving", Amount: 1.5, Servings: true,
+		},
+		{
+			FoodID: cronometertest.OatsID, Name: "Rolled oats", Source: "NCCDB", Count: 5,
+			MeasureID: cronometertest.OatsCupID, Measure: "cup", Amount: 80,
+		},
+	}
+	if fmt.Sprint(foods) != fmt.Sprint(want) {
+		t.Fatalf("foods: %+v, want %+v", foods, want)
 	}
 }
 

@@ -55,3 +55,33 @@ func TestParseClock(t *testing.T) {
 		}
 	}
 }
+
+// TestDayAdd: the day so many days after, or before, across the end of a
+// month, of a year, and the twenty-ninth of February.
+func TestDayAdd(t *testing.T) {
+	t.Parallel()
+
+	for _, step := range []struct {
+		from string
+		days int
+		want string
+	}{
+		{"2026-03-07", 0, "2026-03-07"},
+		{"2026-03-07", -1, "2026-03-06"},
+		{"2026-03-01", -1, "2026-02-28"},
+		{"2024-03-01", -1, "2024-02-29"},
+		{"2026-01-01", -1, "2025-12-31"},
+		{"2026-12-31", 1, "2027-01-01"},
+		{"2026-03-07", 30, "2026-04-06"},
+		{"2026-03-07", -366, "2025-03-06"},
+	} {
+		from, err := cronometer.ParseDay(step.from)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := from.Add(step.days).String(); got != step.want {
+			t.Errorf("%s and %d days: %s, want %s", step.from, step.days, got, step.want)
+		}
+	}
+}
