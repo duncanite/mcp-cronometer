@@ -1,7 +1,7 @@
 // Package tools is the MCP tools over one Cronometer account: its diary,
 // with the foods, the exercises, the notes and the biometrics of a day,
 // the foods to log in it, the account's own foods and recipes among them,
-// and what it consumed. Add puts them on a server
+// what it consumed, what it aims at, and its fasts. Add puts them on a server
 // for one cronometer.Client, whatever the server is reached through.
 package tools
 
@@ -34,6 +34,8 @@ const Instructions = "One person's Cronometer account: their diary, with the foo
 	"To log an exercise: search_activities, then add_exercise with the energy it burned. " +
 	"To record a biometric such as a weight: biometric_metrics for the metric and its units, then add_biometric. " +
 	"A diary group is named as diary lists the account's. " +
+	"targets is what they aim at; set_macro_targets and set_macro_split change it, and are not called " +
+	"before the person has seen what they have and said what they want. " +
 	"Dates are YYYY-MM-DD in the account's time zone; a tool given none answers for today " +
 	"and says which day that is."
 
