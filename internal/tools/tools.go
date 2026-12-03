@@ -1,6 +1,7 @@
 // Package tools is the MCP tools over one Cronometer account: its diary,
 // with the foods, the exercises, the notes and the biometrics of a day,
-// the foods to log in it, and what it consumed. Add puts them on a server
+// the foods to log in it, the account's own foods and recipes among them,
+// and what it consumed. Add puts them on a server
 // for one cronometer.Client, whatever the server is reached through.
 package tools
 
@@ -24,7 +25,10 @@ import (
 // them.
 const Instructions = "One person's Cronometer account: their diary, with the foods, exercises, notes and " +
 	"biometrics of each day, Cronometer's food database, and what they consumed of each nutrient. " +
-	"To log a food: search_foods, then food for its measures, then add_entry. " +
+	"To log a food: search_foods, or recent_foods and frequent_foods for what they usually eat, " +
+	"then food for its measures, then add_entry. " +
+	"A food Cronometer does not have is made as the account's own: add_custom_food from what its label says, " +
+	"add_recipe from foods and their weights, import_recipe from ingredients as one would write them. " +
 	"To log an exercise: search_activities, then add_exercise with the energy it burned. " +
 	"To record a biometric such as a weight: biometric_metrics for the metric and its units, then add_biometric. " +
 	"A diary group is named as diary lists the account's. " +
