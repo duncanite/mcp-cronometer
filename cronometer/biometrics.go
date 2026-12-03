@@ -231,7 +231,7 @@ func (c *Client) AddBiometric(ctx context.Context, biometric Biometric) (string,
 	}
 
 	if answer.ID.String() == "" {
-		return "", fmt.Errorf("%w: no id for the reading added on %s", ErrAnswer, biometric.Day)
+		return "", unansweredf("no id for the reading added on %s", biometric.Day)
 	}
 
 	return answer.ID.String(), nil

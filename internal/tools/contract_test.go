@@ -1183,7 +1183,7 @@ func (r *recorded) WithGroup(string) slog.Handler { return r }
 
 // TestLogs: every tool called, rightly and wrongly, on an account whose
 // groups, foods and days have names; each call is one record of the tool,
-// one of six words and a duration, and no record has a word of the
+// one of seven words and a duration, and no record has a word of the
 // account's.
 //
 //nolint:paralleltest // the log is the process's: no other test runs while it is replaced
@@ -1339,13 +1339,22 @@ func TestLogs(t *testing.T) {
 		}
 	}
 
-	api.Close()
-
-	calls = append(calls, struct {
+	type made = struct {
 		tool      string
 		arguments map[string]any
 		outcome   string
-	}{"search_foods", map[string]any{"query": "oats"}, "failed"})
+	}
+
+	// A change the API has no answer for, and then nothing to connect to.
+	api.Fail = func(path string) bool { return path == "/api/v2/set_complete" }
+
+	calls = append(calls, made{"set_day_complete", map[string]any{"date": march7, "complete": true}, "unconfirmed"})
+
+	call(t, session, "set_day_complete", map[string]any{"date": march7, "complete": true})
+
+	api.Close()
+
+	calls = append(calls, made{"search_foods", map[string]any{"query": "oats"}, "failed"})
 
 	call(t, session, "search_foods", map[string]any{"query": "oats"})
 
@@ -1451,5 +1460,35 @@ func TestRefusals(t *testing.T) {
 
 	if logged := api.Entries(march7Wire); len(logged) != 0 {
 		t.Fatalf("a refused call logged %v", logged)
+	}
+}
+
+// TestUnconfirmed: a change Cronometer has no answer for is answered as one
+// that may be made, with what to do before it is asked for again.
+func TestUnconfirmed(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+	api.Fail = func(path string) bool { return path == "/api/v2/add_serving" }
+
+	_, said := call(t, session, "add_entry", map[string]any{
+		"foodId": cronometertest.OatsID, "measureId": cronometertest.OatsGramID, "amount": 10,
+		"group": "Dinner", "date": march7, "time": "07:00",
+	})
+
+	for _, part := range []string{
+		"did not say whether it made the change", "It may be done", "read what the account has before asking",
+	} {
+		if !strings.Contains(said, part) {
+			t.Errorf("a change with no answer is answered %q, without %q", said, part)
+		}
+	}
+
+	// A read that fails is asked again as it is.
+	api.Fail = func(path string) bool { return path == "/api/v2/get_diary" }
+
+	if _, said = call(t, session, "diary", map[string]any{"date": march7}); said == "" ||
+		strings.Contains(said, "may be done") {
+		t.Errorf("a read with no answer is answered %q", said)
 	}
 }

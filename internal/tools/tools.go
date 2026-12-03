@@ -643,6 +643,12 @@ func observed[In, Out any](name string, handler mcp.ToolHandlerFor[In, Out]) mcp
 		started := time.Now()
 		result, out, err := handler(ctx, request, input)
 
+		// What the person is told is what to do next: asked again as it
+		// is, a change that was made is made twice.
+		if errors.Is(err, cronometer.ErrUnconfirmed) {
+			err = fmt.Errorf("%w. It may be done: read what the account has before asking for it again", err)
+		}
+
 		slog.InfoContext(
 			ctx,
 			"tool called",
@@ -663,6 +669,8 @@ func outcome(err error) string {
 	switch {
 	case err == nil:
 		return "ok"
+	case errors.Is(err, cronometer.ErrUnconfirmed):
+		return "unconfirmed"
 	case errors.Is(err, cronometer.ErrArgument):
 		return "argument"
 	case errors.Is(err, cronometer.ErrCredentials):

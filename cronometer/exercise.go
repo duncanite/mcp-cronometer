@@ -187,7 +187,7 @@ func (c *Client) AddExercise(ctx context.Context, exercise Exercise) (string, er
 	}
 
 	if answer.ID.String() == "" {
-		return "", fmt.Errorf("%w: no id for the exercise added on %s", ErrAnswer, exercise.Day)
+		return "", unansweredf("no id for the exercise added on %s", exercise.Day)
 	}
 
 	return answer.ID.String(), nil

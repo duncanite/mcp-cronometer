@@ -224,7 +224,7 @@ func (c *Client) setPref(ctx context.Context, key, value string) error {
 	}
 
 	if said.Result != resultDone {
-		return fmt.Errorf("%w: the preference %s was answered %q", ErrAnswer, key, said.Result)
+		return unansweredf("the preference %s was answered %q", key, said.Result)
 	}
 
 	return nil
@@ -455,7 +455,7 @@ func (c *Client) setRows(
 		}
 
 		if said.Result != resultDone {
-			return fmt.Errorf("%w: the target of nutrient %d was answered %q", ErrAnswer, nutrient, said.Result)
+			return unansweredf("the target of nutrient %d was answered %q", nutrient, said.Result)
 		}
 
 		*wrote++

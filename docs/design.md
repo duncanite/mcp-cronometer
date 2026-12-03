@@ -110,6 +110,18 @@ that is not the application, with no notice.
   made by another request. The removal of a diary's entries is the one DELETE, which
   HTTP defines as a request that may be sent twice; it is read back either
   way. No pace is set between requests: no limit of the API's is known.
+- **A change with no answer may be made.** A request that changes the
+  account is sent once, so one whose answer is lost, that a server could
+  not answer (HTTP 500 and above), or whose answer does not say the change
+  was made, a success with no id for what was added, leaves the client not
+  knowing whether Cronometer made it: the fake logs a serving and cuts the
+  connection, and the day has the entry. That failure is `ErrUnconfirmed`,
+  which a refusal by Cronometer, a request no connection was made for, one
+  asked under a context that is done, which is not sent, and a read never
+  are. A change that is read back, a removal or a target, says what it
+  read. A tool says with it that the change may be done, and
+  to read what the account has before asking again: asked again as it is,
+  a change that was made is made twice.
 - **No two-factor authentication.** A program that logs in unattended would
   have to hold the secret the codes are derived from, beside the password.
 - **A day is the account's.** Today is cut by the time zone the login gives,

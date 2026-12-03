@@ -119,7 +119,7 @@ func (c *Client) AddRecipe(ctx context.Context, recipe Recipe) (int64, error) {
 	}
 
 	if answer.ID == 0 {
-		return 0, fmt.Errorf("%w: no id for the recipe added", ErrAnswer)
+		return 0, unansweredf("no id for the recipe added")
 	}
 
 	return answer.ID, nil
@@ -384,7 +384,7 @@ func (c *Client) RemoveRecipe(ctx context.Context, foodID int64, forever bool) e
 
 	// The route has nothing to answer but that it did.
 	if said.Result != resultDone {
-		return fmt.Errorf("%w: the removal of recipe %d was answered %q", ErrAnswer, foodID, said.Result)
+		return unansweredf("the removal of recipe %d was answered %q", foodID, said.Result)
 	}
 
 	return nil

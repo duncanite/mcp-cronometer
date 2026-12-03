@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"maps"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -54,6 +55,8 @@ const (
 	// sentTwice is the header by which a request says that sending it
 	// twice does what sending it once does.
 	sentTwice = "Idempotency-Key"
+	// loginRoute is where a session is asked for.
+	loginRoute = "/api/v2/login"
 	// The revisions of the routes, as the application calls them.
 	loginRevision = 2
 	firstRevision = 1
@@ -77,7 +80,7 @@ const (
 
 // The errors a Client hands back, to test with errors.Is. Each carries what
 // Cronometer said when it said something. An error of the connection is the
-// transport's own and is none of these.
+// transport's own, and is none of these but under an ErrUnconfirmed.
 var (
 	// ErrCredentials: Cronometer refused the email and the password, or the
 	// account asks for a second factor. A Client that met it sends nothing
@@ -91,6 +94,13 @@ var (
 	// ErrArgument: what the caller gave cannot be sent, or names nothing in
 	// the account; nothing was changed.
 	ErrArgument = errors.New("not a valid argument")
+	// ErrUnconfirmed: a request that changes the account was sent, or may
+	// have been, and nothing Cronometer answered says what became of it:
+	// no answer came, or one that does not say the change was made. The
+	// change may be made: what the account has is to be read before the
+	// change is asked for again. It wraps the failure, which may be an
+	// ErrRefused or an ErrAnswer of its own.
+	ErrUnconfirmed = errors.New("cronometer did not say whether it made the change")
 )
 
 // Credentials is an account's email and password. A Credentials formatted,
@@ -336,7 +346,7 @@ type granted struct {
 
 // login asks for a session.
 func (c *Client) login(ctx context.Context, credentials Credentials) (session, error) {
-	const route = "/api/v2/login"
+	const route = loginRoute
 
 	var answer granted
 
@@ -486,8 +496,70 @@ func (c *Client) exchange(
 	return c.send(ctx, method, route, header, raw, into)
 }
 
-// send sends one request and decodes the answer when into is not nil.
+// send sends one request and decodes the answer when into is not nil. The
+// failure of a request that changes the account is said to be one that
+// leaves the change unknown, when it is.
 func (c *Client) send(ctx context.Context, method, route string, header http.Header, body []byte, into any) error {
+	// Under a context that is done nothing is sent, and the failure says
+	// so: the transport's would not.
+	if done := ctx.Err(); done != nil {
+		return fmt.Errorf("%s %s was not sent: %w", method, route, done)
+	}
+
+	err := c.carry(ctx, method, route, header, body, into)
+
+	// A login changes nothing of the account, and a request that may be
+	// sent twice may be sent again.
+	if _, twice := header[sentTwice]; twice || route == loginRoute {
+		return err
+	}
+
+	return unconfirmed(err)
+}
+
+// unconfirmed is the failure of a request that changes the account, as
+// ErrUnconfirmed unless it says that the change was not made: Cronometer
+// answered and refused, or nothing was sent.
+func unconfirmed(err error) error {
+	refused, answered := errors.AsType[*refusedError](err)
+
+	switch {
+	case err == nil,
+		// What the server could not do is no answer to what it did.
+		answered && refused.status < http.StatusInternalServerError,
+		unsent(err):
+		return err
+	default:
+		return fmt.Errorf("%w: %w", ErrUnconfirmed, err)
+	}
+}
+
+// unansweredf is the failure of a change that was answered, when the answer
+// does not say that the change was made: it may be, as when no answer came.
+func unansweredf(format string, values ...any) error {
+	return fmt.Errorf("%w: %w: %s", ErrUnconfirmed, ErrAnswer, fmt.Sprintf(format, values...))
+}
+
+// unsent reports the failure of a request no connection was made for.
+func unsent(err error) bool {
+	// Every one of the chain: through a proxy the dial's error is inside
+	// another.
+	for {
+		failed, found := errors.AsType[*net.OpError](err)
+
+		switch {
+		case !found:
+			return false
+		case failed.Op == "dial":
+			return true
+		}
+
+		err = failed.Err
+	}
+}
+
+// carry sends one request and decodes the answer when into is not nil.
+func (c *Client) carry(ctx context.Context, method, route string, header http.Header, body []byte, into any) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.base+route, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("%w: %s %s: %w", ErrArgument, method, route, err)

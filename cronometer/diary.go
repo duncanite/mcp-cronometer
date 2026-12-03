@@ -499,7 +499,7 @@ func (c *Client) Add(ctx context.Context, serving Serving) (string, error) {
 	}
 
 	if answer.ID.String() == "" {
-		return "", fmt.Errorf("%w: no id for the serving added on %s", ErrAnswer, serving.Day)
+		return "", unansweredf("no id for the serving added on %s", serving.Day)
 	}
 
 	return answer.ID.String(), nil
@@ -547,7 +547,7 @@ func (c *Client) Change(ctx context.Context, day Day, servingID string, change C
 	}
 
 	if answer.ID.String() != servingID {
-		return fmt.Errorf("%w: the change of serving %s answered %q", ErrAnswer, servingID, answer.ID.String())
+		return unansweredf("the change of serving %s answered %q", servingID, answer.ID.String())
 	}
 
 	return nil
