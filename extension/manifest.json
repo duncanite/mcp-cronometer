@@ -73,6 +73,10 @@
       "description": "Change a recipe the account made: its name, its ingredients, its serving, its notes. Every diary entry that has the recipe follows."
     },
     {
+      "name": "import_recipe",
+      "description": "Have Cronometer read ingredients written as one would write them, match each line to a food and a weight, and make a recipe of those it matched. Its matches are guesses: show them."
+    },
+    {
       "name": "delete_recipe",
       "description": "Retire a recipe or a saved meal the account made, which keeps the diary entries that have it; or delete it forever, and those entries with it."
     },

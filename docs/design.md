@@ -46,6 +46,7 @@ that is not the application, with no notice.
 | A recipe is a food with `ingredients`, each with `id` 0, `foodId`, `measureId`, the measure its amount is shown in, `translationId`, the first of the ingredient's `translations`, and `grams` and `value`, its weight. It is made as a food is, with a measure named "full recipe" that weighs what the ingredients do, `comments` for its notes and `properties` of `advancedServingSize` "false". Cronometer keeps the `nutrients` it is sent and works out none: 100 grams of a recipe hold what its ingredients hold, to the millionth. | `client.py` 1145-1251, 1372-1444, 3072-3094 |
 | A recipe whose measures are of type "Recipe" is counted in servings; a saved meal is a recipe with `meal` true. | `client.py` 1161-1166, 1309-1322 |
 | `del_food` takes an `id` and deletes that food of the account's, and every diary entry that has it; with `retire` true it retires the food, which the diary keeps. `delete_recent_foods` takes `servingFoodIds` and `config.call_version` 2, and takes those foods out of the ones logged lately, as the application does of a recipe it deleted. | `client.py` 1079-1139 |
+| `import_recipe` takes `url`, empty for a text, `ingredients`, the text, a line an ingredient, and `enable_async` true. It answers a job: `id`, `isError`, `progress`, `message`, and, once read, `result`. `poll_async_result` takes `futureId`, that id, and `resultType` "recipe", and answers the job again; a short list is read by the first answer. A job at `progress` 100 has nothing more to do. The `result` has `recipe`, with the `name` Cronometer proposes, and `entries`, each `rawIngredientImport`, the line, `description`, `ingredient`, with `foodId`, `measureId` and `grams`, `servingSizeMatchFound`, and `topKFoodIds`, the foods considered. | `client.py` 1450-1626, `test_client.py` 523-600 |
 | A food's nutrients are for 100 grams. Under a measure of type "Recipe" they are for one serving, and a diary entry's `grams` is then a number of servings. | `client.py` 2341-2351 |
 | `get_nutrients` takes a `day`; its answer has `nutrients`, the account's catalogue: `id`, `name`, `unit`, `category`. Energy is 208, protein 203, carbohydrates 205, fat 204. | `client.py` 2118-2139, 73-88 |
 | `get_diary` takes a `day`; its answer has `diary`, the entries, and `summary`, with the energy target at `macros.energy` and the energy consumed at `consumed.total`. | `client.py` 1920-1934, `server.py` 384-393 |
@@ -127,6 +128,13 @@ that is not the application, with no notice.
   nutrients as 100 grams'.
 - **A recipe is retired unless told otherwise.** Deleted, it takes with it
   every diary entry that has it; `delete_recipe` says so of `forever`.
+- **An import's reading is given a minute.** Cronometer reads a list of
+  ingredients in its own time. The client asks until it has what was read
+  or its caller gives up, a quarter of a second after the first answer,
+  then after twice as long each time, and every second at the least often;
+  `import_recipe` gives the reading a minute, as the proof of concept does.
+  The recipe it then makes is not under that minute: one cut short would be
+  made and reported as not.
 - **A barcode is checked.** Its last digit checks the others, so a digit
   misread off a label is refused and not kept as a code that never scans.
 - **TLS is go-xhttp's `Classical` level**, the strictest the host accepts.

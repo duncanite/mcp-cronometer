@@ -2,10 +2,12 @@ package cronometer_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/duncanite/mcp-cronometer/cronometer"
 )
@@ -81,6 +83,13 @@ func FuzzAnswer(f *testing.F) {
 			`{"id":1,"sessionKey":"k","source":"Custom","ingredients":[{}],"defaultMeasureId":2,"measures":[{"id":2,"name":"full recipe"}],"foods":[{"id":1,"translations":[{}],"ingredients":[1]}]}`,
 		),
 	)
+	f.Add(
+		200,
+		[]byte(
+			`{"id":"j","sessionKey":"k","progress":100,"result":{"entries":[{"ingredient":{"foodId":1,"grams":1}},7]}}`,
+		),
+	)
+	f.Add(200, []byte(`{"id":"1","sessionKey":"k","isError":true,"message":7}`))
 	f.Add(401, []byte(``))
 	f.Add(200, []byte(`[]`))
 	f.Add(204, []byte(`{"id":"1","sessionKey":7}`))
@@ -167,8 +176,20 @@ func FuzzAnswer(f *testing.F) {
 			},
 			"RemoveRecipe": func() error { return client.RemoveRecipe(t.Context(), 1, false) },
 			"Forget":       func() error { return client.Forget(t.Context(), 1) },
-			"Complete":     func() error { return client.Complete(t.Context(), today, true) },
-			"Copy":         func() error { return client.Copy(t.Context(), today.Add(-1), today) },
+			"ImportRecipe": func() error {
+				// A job that is never read is given up at once.
+				soon, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+				defer cancel()
+
+				_, err := client.ImportRecipe(soon, "x")
+				if errors.Is(err, context.DeadlineExceeded) {
+					return nil
+				}
+
+				return err
+			},
+			"Complete": func() error { return client.Complete(t.Context(), today, true) },
+			"Copy":     func() error { return client.Copy(t.Context(), today.Add(-1), today) },
 		} {
 			if err := call(); err != nil && !classed(err) {
 				t.Fatalf("%s, HTTP %d %q: %v", name, status, answer, err)

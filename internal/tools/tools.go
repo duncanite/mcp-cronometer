@@ -41,6 +41,11 @@ const (
 	listed = 50
 	// month is how many days back a tool reads when told no first day.
 	month = 30
+	// patience is how long a list of ingredients is given to be read.
+	patience = time.Minute
+	// ownServing is what the measure of a food of the account\'s own is
+	// called when it is given no name.
+	ownServing = "serving"
 )
 
 type day struct {
@@ -159,6 +164,29 @@ type recooked struct {
 	Ingredients  []ingredient `json:"ingredients,omitempty"  jsonschema:"every ingredient of the recipe, in place of those it has"`
 	ServingGrams *float64     `json:"servingGrams,omitempty" jsonschema:"what one serving weighs"`
 	Notes        *string      `json:"notes,omitempty"`
+}
+
+type importing struct {
+	Ingredients string `json:"ingredients"        jsonschema:"the ingredients as one would write them, a line each: 2 tbsp olive oil"`
+	Name        string `json:"name,omitempty"     jsonschema:"the recipe's name; the one Cronometer proposes when left out"`
+	ReadOnly    bool   `json:"readOnly,omitempty" jsonschema:"read the ingredients and make no recipe of them"`
+}
+
+type match struct {
+	Line      string  `json:"line"                jsonschema:"the line as it was written"`
+	Read      string  `json:"read,omitempty"      jsonschema:"what Cronometer took from it for the food's name"`
+	FoodID    int64   `json:"foodId,omitempty"    jsonschema:"the food it matched the line to: a guess, to be read"`
+	MeasureID int64   `json:"measureId,omitempty"`
+	Grams     float64 `json:"grams,omitempty"`
+	Sized     bool    `json:"sized"               jsonschema:"false when the amount is none of the food's measures, and the weight a guess"`
+	Others    []int64 `json:"others,omitempty"    jsonschema:"the foods it considered, the best first"`
+}
+
+type imported struct {
+	Name      string  `json:"name"`
+	Matched   []match `json:"matched"          jsonschema:"the lines read as a weight of a food: the recipe's ingredients"`
+	Unmatched []match `json:"unmatched"        jsonschema:"the lines left out of the recipe"`
+	Recipe    *food   `json:"recipe,omitempty" jsonschema:"the recipe made, as food gives one"`
 }
 
 type discarded struct {
@@ -438,6 +466,12 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 			"Every diary entry that has the recipe follows.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
 	}, observed("update_recipe", handlers.recook))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "import_recipe",
+		Description: "Have Cronometer read ingredients written as one would write them, match each line to a food " +
+			"and a weight, and make a recipe of those it matched. Its matches are guesses: show them.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
+	}, observed("import_recipe", handlers.importRecipe))
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "delete_recipe",
 		Description: "Retire a recipe or a saved meal the account made, which keeps the diary entries that have it; " +
@@ -804,7 +838,7 @@ func (a account) craft(ctx context.Context, _ *mcp.CallToolRequest, input crafte
 
 	serving := input.ServingName
 	if strings.TrimSpace(serving) == "" {
-		serving = "serving"
+		serving = ownServing
 	}
 
 	made, err := a.client.AddFood(ctx, cronometer.CustomFood{
@@ -871,7 +905,7 @@ func mixed(given []ingredient) []cronometer.Ingredient {
 func (a account) cook(ctx context.Context, _ *mcp.CallToolRequest, input cooked) (*mcp.CallToolResult, food, error) {
 	serving := input.ServingName
 	if strings.TrimSpace(serving) == "" {
-		serving = "serving"
+		serving = ownServing
 	}
 
 	made, err := a.client.AddRecipe(ctx, cronometer.Recipe{
@@ -898,6 +932,69 @@ func (a account) recook(
 	}
 
 	return nil, a.after(ctx, input.FoodID, "", "the recipe is changed"), nil
+}
+
+// matches is lines of ingredients as a tool gives them.
+func matches(read []cronometer.Match) []match {
+	out := make([]match, 0, len(read))
+	for _, one := range read {
+		out = append(out, match{
+			Line: one.Line, Read: one.Read, FoodID: one.FoodID, MeasureID: one.MeasureID, Grams: round(one.Grams),
+			Sized: one.Sized, Others: one.Others,
+		})
+	}
+
+	return out
+}
+
+func (a account) importRecipe(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input importing,
+) (*mcp.CallToolResult, imported, error) {
+	// Cronometer reads in its own time, and is not waited for without end.
+	// The reading alone: the recipe made of it has the time its caller
+	// gives, since one cut short is one made and reported as not.
+	reading, cancel := context.WithTimeout(ctx, patience)
+	read, err := a.client.ImportRecipe(reading, input.Ingredients)
+
+	cancel()
+
+	if err != nil {
+		return nil, imported{}, fmt.Errorf("reading the ingredients: %w", err)
+	}
+
+	out := imported{Name: read.Name, Matched: matches(read.Matched), Unmatched: matches(read.Unmatched)}
+
+	if strings.TrimSpace(input.Name) != "" {
+		out.Name = input.Name
+	}
+
+	if input.ReadOnly {
+		return nil, out, nil
+	}
+
+	if strings.TrimSpace(out.Name) == "" {
+		out.Name = "Imported recipe"
+	}
+
+	ingredients := make([]cronometer.Ingredient, 0, len(read.Matched))
+	for _, one := range read.Matched {
+		ingredients = append(ingredients, one.Ingredient())
+	}
+
+	made, err := a.client.AddRecipe(
+		ctx,
+		cronometer.Recipe{Name: out.Name, Ingredients: ingredients, Serving: ownServing},
+	)
+	if err != nil {
+		return nil, imported{}, fmt.Errorf("making %q of the ingredients read: %w", out.Name, err)
+	}
+
+	recipe := a.after(ctx, made, out.Name, "the recipe is made")
+	out.Recipe = &recipe
+
+	return nil, out, nil
 }
 
 func (a account) discard(

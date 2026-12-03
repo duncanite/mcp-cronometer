@@ -169,6 +169,7 @@ func TestTools(t *testing.T) {
 		"delete_custom_food": "reads=false destroys=true",
 		"add_recipe":         "reads=false destroys=false", "update_recipe": "reads=false destroys=true",
 		"delete_recipe": "reads=false destroys=true",
+		"import_recipe": "reads=false destroys=false",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("tools: %v, want %v", got, want)
@@ -849,6 +850,82 @@ func TestRecipeMadeIsAnsweredAsMade(t *testing.T) {
 	}
 }
 
+// TestImportRecipe: import_recipe has the ingredients read, makes a recipe
+// of the lines matched, under the name given or the one Cronometer
+// proposes, and lists the lines left out; told to read only, it makes
+// none.
+func TestImportRecipe(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+	api.Import = cronometertest.Import{Read: map[string]any{
+		"recipe": map[string]any{"name": "Oat thing"},
+		"entries": []any{
+			map[string]any{
+				"rawIngredientImport": "a cup of oats", "description": "oats", "servingSizeMatchFound": true,
+				"topKFoodIds": []any{cronometertest.OatsID, 77},
+				"ingredient":  map[string]any{"foodId": cronometertest.OatsID, "measureId": 12, "grams": 80.004},
+			},
+			map[string]any{"rawIngredientImport": "a pinch of love", "description": "love"},
+		},
+	}}
+
+	read, refusal := call(t, session, "import_recipe", map[string]any{"ingredients": "a cup of oats", "readOnly": true})
+	if _, made := read["recipe"]; refusal != "" || made || len(api.Custom) != 0 || read["name"] != "Oat thing" ||
+		fmt.Sprint(read["matched"]) != "[map[foodId:1001 grams:80 line:a cup of oats measureId:12 others:[1001 77] "+
+			"read:oats sized:true]]" ||
+		fmt.Sprint(read["unmatched"]) != "[map[line:a pinch of love read:love sized:false]]" {
+		t.Fatalf("import_recipe, to read only: %v %s", read, refusal)
+	}
+
+	made, refusal := call(t, session, "import_recipe", map[string]any{"ingredients": "a cup of oats"})
+
+	recipe, isObject := made["recipe"].(map[string]any)
+	if refusal != "" || !isObject || recipe["name"] != "Oat thing" || len(api.Custom) != 1 ||
+		fmt.Sprint(recipe["ingredients"]) != "[map[foodId:1001 grams:80.004 measureId:12]]" {
+		t.Fatalf("import_recipe: %v %s", made, refusal)
+	}
+
+	made, refusal = call(t, session, "import_recipe", map[string]any{"ingredients": "a cup of oats", "name": "Mine"})
+	if recipe, isObject = made["recipe"].(map[string]any); refusal != "" || !isObject || recipe["name"] != "Mine" ||
+		made["name"] != "Mine" {
+		t.Fatalf("import_recipe, under a name: %v %s", made, refusal)
+	}
+
+	// Nothing matched makes no recipe, and says so.
+	api.Import.Read = map[string]any{"entries": []any{map[string]any{"rawIngredientImport": "love"}}}
+
+	made, refusal = call(t, session, "import_recipe", map[string]any{"ingredients": "love"})
+	if made != nil || !strings.Contains(refusal, "a recipe of no ingredient") || len(api.Custom) != 2 {
+		t.Fatalf("import_recipe, of nothing matched: %v %s", made, refusal)
+	}
+}
+
+// TestImportMadeIsAnsweredAsMade: the recipe an import made is answered
+// as made when it cannot then be read, with the lines it was made of.
+func TestImportMadeIsAnsweredAsMade(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+	api.Import = cronometertest.Import{Read: map[string]any{
+		"recipe": map[string]any{"name": "Oat thing"},
+		"entries": []any{map[string]any{
+			"rawIngredientImport": "a cup of oats",
+			"ingredient":          map[string]any{"foodId": cronometertest.OatsID, "measureId": 12, "grams": 80},
+		}},
+	}}
+	failing(api, "/api/v2/get_foods", 2)
+
+	made, refusal := call(t, session, "import_recipe", map[string]any{"ingredients": "a cup of oats"})
+
+	recipe, isObject := made["recipe"].(map[string]any)
+	if refusal != "" || !isObject || recipe["foodId"] != float64(81460655) || recipe["name"] != "Oat thing" ||
+		!strings.Contains(fmt.Sprint(recipe["warning"]), "the recipe is made") || len(api.Custom) != 1 ||
+		len(list(t, made, "matched")) != 1 {
+		t.Fatalf("import_recipe, the recipe made and not read: %v %s, %d foods", made, refusal, len(api.Custom))
+	}
+}
+
 // TestToday: a tool given no date answers for today in the account's time
 // zone, which is not the machine's, and logs at the time it is there.
 func TestToday(t *testing.T) {
@@ -937,6 +1014,13 @@ func TestLogs(t *testing.T) {
 	api.Recent = []cronometertest.Remembered{
 		{FoodID: cronometertest.OatsID, MeasureID: cronometertest.OatsCupID, Grams: 80, Count: 5},
 	}
+	api.Import = cronometertest.Import{Read: map[string]any{
+		"recipe": map[string]any{"name": "Broth"},
+		"entries": []any{map[string]any{
+			"rawIngredientImport": "a ladle of broth", "description": "broth",
+			"ingredient": map[string]any{"foodId": cronometertest.OatsID, "measureId": 11, "grams": 120},
+		}},
+	}}
 	logged := api.Log(march7Wire, map[string]any{
 		"foodId": cronometertest.OatsID, "measureId": cronometertest.OatsGramID, "grams": 40, "order": 1<<16 | 1,
 	})
@@ -1034,6 +1118,8 @@ func TestLogs(t *testing.T) {
 		{"delete_recipe", map[string]any{"foodId": 81460656}, "ok"},
 		{"delete_recipe", map[string]any{"foodId": 81460656, "forever": true}, "ok"},
 		{"delete_recipe", map[string]any{"foodId": 81460656}, "refused"},
+		{"import_recipe", map[string]any{"ingredients": "a ladle of broth", "name": "Consomme"}, "ok"},
+		{"import_recipe", map[string]any{"ingredients": " "}, "argument"},
 	}
 
 	called := map[string]bool{}
@@ -1089,6 +1175,7 @@ func TestLogs(t *testing.T) {
 			"79.4", "weight", "kg",
 			"granola", "muesli", "handful", "96385074", "9638", "4006381333932", "81460655", "190", "12.5",
 			"flapjack", "parkin", "grandmother", "square", "333", "81460656",
+			"ladle", "broth", "consomme",
 		} {
 			if text := strings.ToLower(fmt.Sprint(record)); strings.Contains(text, strings.ToLower(word)) {
 				t.Errorf("call %d, %s: the record %v has %q", i, calls[i].tool, record, word)

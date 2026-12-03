@@ -90,6 +90,9 @@ const (
 	firstFood    = 81460655
 	firstMeasure = 900
 	sourceCustom = "Custom"
+	// The progress of a list of ingredients being read, and of one read.
+	importStarted = 10
+	importDone    = 100
 )
 
 // Request is one request as it arrived.
@@ -125,6 +128,25 @@ type Remembered struct {
 	MeasureID int64
 	Grams     float64
 	Count     int64
+}
+
+// ImportJob is the id the API gives the reading of a list of ingredients.
+const ImportJob = "69326e05-6f0e-4227-bd13-7a21e0fee9d6"
+
+// Import is how the API reads a list of ingredients, which it does in its
+// own time: it answers that it is reading for as many times as it is asked
+// to, then with what it read, or that it is done and read nothing.
+type Import struct {
+	// Reading is how many answers say the list is still being read.
+	Reading int
+	// Read is what the list is read as, the result as the API writes it;
+	// nil is nothing read.
+	Read map[string]any
+	// Failed, when it is not empty, is what the API says in place of
+	// reading.
+	Failed string
+	// Text is the ingredients the API was last given.
+	Text string
 }
 
 // Food is a food the API knows. Its nutrients are for 100 grams, or for
@@ -183,6 +205,8 @@ type API struct {
 	// FoodAnswers, when it is not zero, is the id the route that makes and
 	// changes a food answers with, in place of the food's.
 	FoodAnswers int64
+	// Import is what the API reads a list of ingredients as; see Import.
+	Import Import
 	// DeletionAnswers, when it is not nil, is what the route that deletes a
 	// food answers, in place of its success; the food is deleted all the
 	// same.
@@ -476,6 +500,8 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		"/api/v2/add_food":              a.addFood,
 		"/api/v2/del_food":              a.delFood,
 		"/api/v2/delete_recent_foods":   a.deleteRecentFoods,
+		"/api/v2/import_recipe":         a.importRecipe,
+		"/api/v2/poll_async_result":     a.pollAsyncResult,
 		"/api/v2/copy":                  a.copyDay,
 	}[r.URL.Path]
 	if !known {
@@ -748,6 +774,49 @@ func (a *API) deleteRecentFoods(body map[string]any) map[string]any {
 	}
 
 	return map[string]any{"result": resultOK}
+}
+
+// importRecipe starts the reading of a list of ingredients.
+func (a *API) importRecipe(body map[string]any) map[string]any {
+	if body["url"] != "" || body["enable_async"] != true {
+		return refuse("Not an import of a text")
+	}
+
+	a.Import.Text = field[string](body, "ingredients")
+
+	return a.importing()
+}
+
+// pollAsyncResult is where the reading of a list of ingredients is.
+func (a *API) pollAsyncResult(body map[string]any) map[string]any {
+	if body["futureId"] != ImportJob || body["resultType"] != "recipe" {
+		return map[string]any{"isError": true, "message": "No such job", "messages": []any{}}
+	}
+
+	return a.importing()
+}
+
+// importing is one answer of the reading of a list of ingredients.
+func (a *API) importing() map[string]any {
+	job := map[string]any{
+		"id": ImportJob, "isError": false, "progress": importStarted, "messages": []any{},
+		"message": "Searching our database for the ingredients...", "userId": UserID,
+	}
+
+	switch {
+	case a.Import.Failed != "":
+		job["isError"], job["message"] = true, a.Import.Failed
+	case a.Import.Reading > 0:
+		a.Import.Reading--
+	default:
+		job["progress"], job["message"] = importDone, "Finishing Up"
+
+		if a.Import.Read != nil {
+			job["result"] = a.Import.Read
+		}
+	}
+
+	return job
 }
 
 // quantityLed is a measure's name that starts with how many it is.
