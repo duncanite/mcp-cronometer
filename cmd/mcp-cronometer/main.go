@@ -25,6 +25,7 @@ import (
 
 	"github.com/forkcloser/go-telemetry"
 	"github.com/forkcloser/go-xhttp"
+	"github.com/forkcloser/go-xhttp/retry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/duncanite/mcp-cronometer/cronometer"
@@ -40,6 +41,11 @@ const (
 	flush = 5 * time.Second
 	// exitUsage is the status of a program that was not told what it needs.
 	exitUsage = 2
+	// A person waits on a tool's answer: a request that may be sent again
+	// is, three times at most over some four seconds, and a host that asks
+	// for a longer wait than longestWait is answered for as it is.
+	retries     = 3
+	longestWait = 5 * time.Second
 )
 
 // version is set by the build.
@@ -100,7 +106,12 @@ func run(observing telemetry.Config) int {
 
 	// Classical: the host ends a handshake that offers a post-quantum hybrid
 	// key exchange alone (docs/design.md).
-	client := cronometer.New(credentials, cronometer.Options{HTTP: xhttp.NewClient(xhttp.Config{TLS: xhttp.Classical})})
+	carrier := xhttp.NewClient(xhttp.Config{TLS: xhttp.Classical})
+	// Which request is sent again is the client's to say, request by
+	// request: a write that is sent twice is made twice.
+	carrier.Transport = retry.NewTransport(carrier.Transport, retry.Options{Retries: retries, MaxBackoff: longestWait})
+
+	client := cronometer.New(credentials, cronometer.Options{HTTP: carrier})
 
 	server := mcp.NewServer(
 		&mcp.Implementation{Name: name, Title: "Cronometer", Version: version},

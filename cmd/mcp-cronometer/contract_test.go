@@ -12,6 +12,8 @@ package main_test
 //   - Given an account, it serves MCP on its standard input and output, the
 //     tools the manifest lists and no other, and exits 0 when its standard
 //     input closes.
+//   - A request that could not be sent is sent again, by go-xhttp's retry
+//     (docs/design.md, "A read that failed is sent again").
 //
 // The command is the test binary, run a second time: TestMain runs main in
 // a process that has childMode in its environment.
@@ -22,10 +24,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -248,5 +253,57 @@ func TestServes(t *testing.T) {
 
 	if state := cmd.ProcessState; state == nil || state.ExitCode() != 0 {
 		t.Fatalf("the command exited %v", state)
+	}
+}
+
+// TestSendsAgain: a request that found no connection is sent again, three
+// times, after waits that double from half a second and are drawn within a
+// quarter of that; then the tool answers that it failed. The command is
+// given a proxy at an address where nothing listens: it reaches nothing
+// else.
+func TestSendsAgain(t *testing.T) {
+	t.Parallel()
+
+	// An address nothing listens at: one that was just given back.
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nowhere := "http://" + listener.Addr().String()
+
+	if err = listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, environment := settings(t, account())
+	maps.Copy(environment, map[string]string{
+		"HTTPS_PROXY": nowhere, "https_proxy": nowhere, "NO_PROXY": "", "no_proxy": "",
+	})
+
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).
+		Connect(t.Context(), &mcp.CommandTransport{Command: child(t.Context(), environment)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = session.Close() })
+
+	began := time.Now()
+
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "diary", Arguments: map[string]any{"date": "2026-03-07"},
+	})
+	if err != nil || !result.IsError {
+		t.Fatalf("a tool that reached nothing: %v %+v", err, result)
+	}
+
+	// Three waits of a half, one and two seconds, each three quarters of
+	// that at the least. The most is of a machine that takes its time to
+	// find a port closed, and far under what thirty retries would take.
+	const least, most = 2625 * time.Millisecond, 45 * time.Second
+
+	if took := time.Since(began); took < least || took > most {
+		t.Fatalf("the tool answered after %s, want between %s and %s: %+v", took, least, most, result.Content[0])
 	}
 }
