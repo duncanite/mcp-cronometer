@@ -260,7 +260,7 @@ func (c *Client) read(ctx context.Context, day Day) (*diaryAnswer, error) {
 
 	var answer diaryAnswer
 
-	err := c.call(ctx, "/api/v2/get_diary", firstRevision, map[string]any{"day": day.wire()}, &answer)
+	err := c.ask(ctx, "/api/v2/get_diary", map[string]any{"day": day.wire()}, &answer)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func (c *Client) prefs(ctx context.Context) (map[string]string, error) {
 		Prefs []map[string]json.RawMessage `json:"prefs"`
 	}
 
-	err := c.call(ctx, "/api/v2/get_profile", firstRevision, nil, &answer)
+	err := c.ask(ctx, "/api/v2/get_profile", nil, &answer)
 	if err != nil {
 		return nil, err
 	}
@@ -499,7 +499,7 @@ func (c *Client) Add(ctx context.Context, serving Serving) (string, error) {
 	}
 
 	if answer.ID.String() == "" {
-		return "", fmt.Errorf("%w: no id for the serving added on %s", ErrAnswer, serving.Day)
+		return "", unansweredf("no id for the serving added on %s", serving.Day)
 	}
 
 	return answer.ID.String(), nil
@@ -547,7 +547,7 @@ func (c *Client) Change(ctx context.Context, day Day, servingID string, change C
 	}
 
 	if answer.ID.String() != servingID {
-		return fmt.Errorf("%w: the change of serving %s answered %q", ErrAnswer, servingID, answer.ID.String())
+		return unansweredf("the change of serving %s answered %q", servingID, answer.ID.String())
 	}
 
 	return nil

@@ -65,7 +65,7 @@ func (c *Client) AddNote(ctx context.Context, note Note) (string, error) {
 	}
 
 	if answer.NoteID.String() == "" {
-		return "", fmt.Errorf("%w: no id for the note added on %s", ErrAnswer, note.Day)
+		return "", unansweredf("no id for the note added on %s", note.Day)
 	}
 
 	return answer.NoteID.String(), nil
@@ -123,7 +123,7 @@ func (c *Client) ChangeNote(ctx context.Context, day Day, noteID, text string) e
 	}
 
 	if answer.NoteID.String() != noteID {
-		return fmt.Errorf("%w: the change of note %s answered %q", ErrAnswer, noteID, answer.NoteID.String())
+		return unansweredf("the change of note %s answered %q", noteID, answer.NoteID.String())
 	}
 
 	return nil

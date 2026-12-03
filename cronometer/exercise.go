@@ -62,7 +62,7 @@ func (c *Client) Activities(ctx context.Context) ([]Activity, error) {
 		Activities map[string]activityAnswer `json:"activitiesMap"`
 	}
 
-	err := c.call(ctx, "/api/v2/get_activity_forest", firstRevision, nil, &current)
+	err := c.ask(ctx, "/api/v2/get_activity_forest", nil, &current)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,7 @@ func (c *Client) Activities(ctx context.Context) ([]Activity, error) {
 		Activities []activityAnswer `json:"activities"`
 	}
 
-	err = c.call(ctx, "/api/v2/all_legacy_activities", firstRevision, nil, &older)
+	err = c.ask(ctx, "/api/v2/all_legacy_activities", nil, &older)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +187,7 @@ func (c *Client) AddExercise(ctx context.Context, exercise Exercise) (string, er
 	}
 
 	if answer.ID.String() == "" {
-		return "", fmt.Errorf("%w: no id for the exercise added on %s", ErrAnswer, exercise.Day)
+		return "", unansweredf("no id for the exercise added on %s", exercise.Day)
 	}
 
 	return answer.ID.String(), nil

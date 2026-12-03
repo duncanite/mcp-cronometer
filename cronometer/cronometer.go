@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"maps"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -46,6 +47,16 @@ const (
 	// resultDone is what a route that changes the account says when it
 	// did, where it has nothing else to answer.
 	resultDone = "SUCCESS"
+	// The first protocol's bodies are JSON that the application labels as
+	// text; the second's are labelled JSON.
+	contentType = "Content-Type"
+	textBody    = "text/plain; charset=utf-8"
+	jsonBody    = "application/json; charset=utf-8"
+	// sentTwice is the header by which a request says that sending it
+	// twice does what sending it once does.
+	sentTwice = "Idempotency-Key"
+	// loginRoute is where a session is asked for.
+	loginRoute = "/api/v2/login"
 	// The revisions of the routes, as the application calls them.
 	loginRevision = 2
 	firstRevision = 1
@@ -69,7 +80,7 @@ const (
 
 // The errors a Client hands back, to test with errors.Is. Each carries what
 // Cronometer said when it said something. An error of the connection is the
-// transport's own and is none of these.
+// transport's own, and is none of these but under an ErrUnconfirmed.
 var (
 	// ErrCredentials: Cronometer refused the email and the password, or the
 	// account asks for a second factor. A Client that met it sends nothing
@@ -83,6 +94,13 @@ var (
 	// ErrArgument: what the caller gave cannot be sent, or names nothing in
 	// the account; nothing was changed.
 	ErrArgument = errors.New("not a valid argument")
+	// ErrUnconfirmed: a request that changes the account was sent, or may
+	// have been, and nothing Cronometer answered says what became of it:
+	// no answer came, or one that does not say the change was made. The
+	// change may be made: what the account has is to be read before the
+	// change is asked for again. It wraps the failure, which may be an
+	// ErrRefused or an ErrAnswer of its own.
+	ErrUnconfirmed = errors.New("cronometer did not say whether it made the change")
 )
 
 // Credentials is an account's email and password. A Credentials formatted,
@@ -112,6 +130,14 @@ type Options struct {
 	// HTTP is the client every request goes through; nil is
 	// http.DefaultClient. Its redirects are not its own: a Client follows
 	// none.
+	//
+	// A Client sends each request once. One that reads the account and
+	// changes nothing of it has an Idempotency-Key of no value in its
+	// header, which is net/http's rule for a request that may be sent
+	// twice and sends no header: sending it again when it failed is this
+	// client's transport's to do. A request that changes the account has
+	// no such key, and a transport that sent it twice could make the
+	// change twice.
 	HTTP *http.Client
 }
 
@@ -230,14 +256,37 @@ type verdict struct {
 
 // call sends one request of the application's first protocol, a POST whose
 // body carries the session, and decodes the answer into into. A session
-// Cronometer no longer knows is asked for again, once.
+// Cronometer no longer knows is asked for again, once. The request is sent
+// as one that changes the account: nothing says it may be sent twice.
 func (c *Client) call(ctx context.Context, route string, revision int, payload map[string]any, into any) error {
+	return c.under(ctx, http.Header{contentType: {textBody}}, route, revision, payload, into)
+}
+
+// ask is call for a request that reads the account and changes nothing of
+// it, which says so of itself: a transport that sends again a request that
+// failed may send this one again.
+func (c *Client) ask(ctx context.Context, route string, payload map[string]any, into any) error {
+	// With no value: net/http, and a transport that goes by its rule, read
+	// the header's presence, and nothing of it is sent.
+	return c.under(ctx, http.Header{contentType: {textBody}, sentTwice: nil}, route, firstRevision, payload, into)
+}
+
+// under is one request of the first protocol under the session, with one
+// renewal of a session Cronometer no longer knows.
+func (c *Client) under(
+	ctx context.Context,
+	header http.Header,
+	route string,
+	revision int,
+	payload map[string]any,
+	into any,
+) error {
 	current, fresh, err := c.session(ctx, "")
 	if err != nil {
 		return err
 	}
 
-	err = c.post(ctx, route, revision, payload, current, into)
+	err = c.post(ctx, header, route, revision, payload, current, into)
 
 	var refused *refusedError
 	if fresh || !errors.As(err, &refused) || !refused.stale {
@@ -248,7 +297,7 @@ func (c *Client) call(ctx context.Context, route string, revision int, payload m
 		return err
 	}
 
-	return c.post(ctx, route, revision, payload, current, into)
+	return c.post(ctx, header, route, revision, payload, current, into)
 }
 
 // session is the session to send, and whether it was asked for just now.
@@ -297,11 +346,11 @@ type granted struct {
 
 // login asks for a session.
 func (c *Client) login(ctx context.Context, credentials Credentials) (session, error) {
-	const route = "/api/v2/login"
+	const route = loginRoute
 
 	var answer granted
 
-	err := c.exchange(ctx, http.MethodPost, route, nil, map[string]any{
+	err := c.exchange(ctx, http.MethodPost, route, http.Header{contentType: {textBody}}, map[string]any{
 		"email":    credentials.Email,
 		"password": credentials.Password,
 		// The route writes a time zone it is given into the account: null
@@ -374,6 +423,7 @@ func identity(current session) map[string]any {
 // revision of the route. A payload's own config is sent with the revision.
 func (c *Client) post(
 	ctx context.Context,
+	header http.Header,
 	route string,
 	revision int,
 	payload map[string]any,
@@ -394,7 +444,7 @@ func (c *Client) post(
 	body["auth"] = identity(current)
 	body["lastSeen"] = 0
 
-	return c.exchange(ctx, http.MethodPost, route, nil, body, into)
+	return c.exchange(ctx, http.MethodPost, route, header, body, into)
 }
 
 // destroy sends the one request of the application's second protocol this
@@ -408,6 +458,7 @@ func (c *Client) destroy(ctx context.Context, route string, body any) error {
 	send := func() error {
 		return c.exchange(ctx, http.MethodDelete, "/api/v3/user/"+strconv.FormatInt(current.user, 10)+route,
 			http.Header{
+				contentType:                {jsonBody},
 				"X-Crono-Session":          {current.token},
 				"X-Crono-App-Os":           {"android"},
 				"X-Crono-App-Build-Number": {appBuild},
@@ -429,10 +480,8 @@ func (c *Client) destroy(ctx context.Context, route string, body any) error {
 	return send()
 }
 
-// exchange sends one request whose body is JSON and decodes the answer
-// when into is not nil. The first protocol's bodies are JSON that the
-// application labels as text; the second's, which carries headers of its
-// own, are labelled JSON.
+// exchange sends one request whose body is JSON, under the header given,
+// and decodes the answer when into is not nil.
 func (c *Client) exchange(
 	ctx context.Context,
 	method, route string,
@@ -444,18 +493,73 @@ func (c *Client) exchange(
 		return fmt.Errorf("%w: the body for %s: %w", ErrArgument, route, err)
 	}
 
-	labelled := http.Header{"Content-Type": {"text/plain; charset=utf-8"}}
-
-	if header != nil {
-		maps.Copy(labelled, header)
-		labelled.Set("Content-Type", "application/json; charset=utf-8")
-	}
-
-	return c.send(ctx, method, route, labelled, raw, into)
+	return c.send(ctx, method, route, header, raw, into)
 }
 
-// send sends one request and decodes the answer when into is not nil.
+// send sends one request and decodes the answer when into is not nil. The
+// failure of a request that changes the account is said to be one that
+// leaves the change unknown, when it is.
 func (c *Client) send(ctx context.Context, method, route string, header http.Header, body []byte, into any) error {
+	// Under a context that is done nothing is sent, and the failure says
+	// so: the transport's would not.
+	if done := ctx.Err(); done != nil {
+		return fmt.Errorf("%s %s was not sent: %w", method, route, done)
+	}
+
+	err := c.carry(ctx, method, route, header, body, into)
+
+	// A login changes nothing of the account, and a request that may be
+	// sent twice may be sent again.
+	if _, twice := header[sentTwice]; twice || route == loginRoute {
+		return err
+	}
+
+	return unconfirmed(err)
+}
+
+// unconfirmed is the failure of a request that changes the account, as
+// ErrUnconfirmed unless it says that the change was not made: Cronometer
+// answered and refused, or nothing was sent.
+func unconfirmed(err error) error {
+	refused, answered := errors.AsType[*refusedError](err)
+
+	switch {
+	case err == nil,
+		// What the server could not do is no answer to what it did.
+		answered && refused.status < http.StatusInternalServerError,
+		unsent(err):
+		return err
+	default:
+		return fmt.Errorf("%w: %w", ErrUnconfirmed, err)
+	}
+}
+
+// unansweredf is the failure of a change that was answered, when the answer
+// does not say that the change was made: it may be, as when no answer came.
+func unansweredf(format string, values ...any) error {
+	return fmt.Errorf("%w: %w: %s", ErrUnconfirmed, ErrAnswer, fmt.Sprintf(format, values...))
+}
+
+// unsent reports the failure of a request no connection was made for.
+func unsent(err error) bool {
+	// Every one of the chain: through a proxy the dial's error is inside
+	// another.
+	for {
+		failed, found := errors.AsType[*net.OpError](err)
+
+		switch {
+		case !found:
+			return false
+		case failed.Op == "dial":
+			return true
+		}
+
+		err = failed.Err
+	}
+}
+
+// carry sends one request and decodes the answer when into is not nil.
+func (c *Client) carry(ctx context.Context, method, route string, header http.Header, body []byte, into any) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.base+route, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("%w: %s %s: %w", ErrArgument, method, route, err)
@@ -516,7 +620,7 @@ func (c *Client) upload(ctx context.Context, fields func(current session) ([][2]
 		}
 
 		return c.send(ctx, http.MethodPost, route,
-			http.Header{"Content-Type": {form.FormDataContentType()}}, body.Bytes(), into)
+			http.Header{contentType: {form.FormDataContentType()}}, body.Bytes(), into)
 	}
 
 	err = post()

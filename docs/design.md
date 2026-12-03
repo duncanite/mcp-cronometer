@@ -93,6 +93,35 @@ that is not the application, with no notice.
   in again on any failure answered under HTTP 200; here it is the one `error`
   the rule names, and HTTP 401 and 403, on the route a note is written
   through as on the others.
+- **A read that failed is sent again; a change is sent once.** Every route
+  but one is a POST, a read as a change, so no transport can tell the two
+  apart. The client says of each request that reads the account and changes
+  nothing of it that it may be sent twice, by the rule `net/http` has for
+  that: an `Idempotency-Key` header with no value, of which nothing is sent.
+  The program's transport is go-xhttp's `retry`. Such a request is sent
+  again when it failed or the host could not answer it, three times at
+  most, after waits that double from half a second, and a `Retry-After` is
+  obeyed up to five seconds: a person waits on the answer. A request that
+  changes the account is sent again only when no connection was made, the
+  login among them, on a route that is rate limited: what Cronometer does
+  of a change sent twice is not known, and an entry logged twice is worse
+  than an error. The reading of a recipe's ingredients is among the reads:
+  Cronometer reads the list and keeps nothing of it, and the recipe is
+  made by another request. The removal of a diary's entries is the one DELETE, which
+  HTTP defines as a request that may be sent twice; it is read back either
+  way. No pace is set between requests: no limit of the API's is known.
+- **A change with no answer may be made.** A request that changes the
+  account is sent once, so one whose answer is lost, that a server could
+  not answer (HTTP 500 and above), or whose answer does not say the change
+  was made, a success with no id for what was added, leaves the client not
+  knowing whether Cronometer made it: the fake logs a serving and cuts the
+  connection, and the day has the entry. That failure is `ErrUnconfirmed`,
+  which a refusal by Cronometer, a request no connection was made for, one
+  asked under a context that is done, which is not sent, and a read never
+  are. A change that is read back, a removal or a target, says what it
+  read. A tool says with it that the change may be done, and
+  to read what the account has before asking again: asked again as it is,
+  a change that was made is made twice.
 - **No two-factor authentication.** A program that logs in unattended would
   have to hold the secret the codes are derived from, beside the password.
 - **A day is the account's.** Today is cut by the time zone the login gives,
@@ -138,7 +167,8 @@ that is not the application, with no notice.
   then after twice as long each time, and every second at the least often;
   `import_recipe` gives the reading a minute, as the proof of concept does.
   The recipe it then makes is not under that minute: one cut short would be
-  made and reported as not.
+  made and reported as not. Each ask is a read: one that fails is sent again
+  as any read is, and the reading goes on.
 - **A target that did not take is an error.** A target in grams is kept in
   two places, written one after the other, the preferences first; both are
   read back, as the proof of concept does, a number being the same number

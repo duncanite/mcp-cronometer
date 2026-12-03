@@ -44,7 +44,7 @@ func (c *Client) Recent(ctx context.Context) ([]Remembered, error) {
 		Servings []rememberedAnswer `json:"servings"`
 	}
 
-	err := c.call(ctx, "/api/v2/get_recent_foods", firstRevision, nil, &answer)
+	err := c.ask(ctx, "/api/v2/get_recent_foods", nil, &answer)
 	if err != nil {
 		return nil, err
 	}

@@ -72,7 +72,7 @@ func (c *Client) Metrics(ctx context.Context) ([]Metric, error) {
 			Metrics []metricAnswer `json:"metrics"`
 		}
 
-		err := c.call(ctx, "/api/v2/get_metrics", firstRevision, nil, &answer)
+		err := c.ask(ctx, "/api/v2/get_metrics", nil, &answer)
 		if err != nil {
 			return nil, err
 		}
@@ -164,7 +164,7 @@ func (c *Client) Biometrics(ctx context.Context, metricID, unitID int64, from, u
 		Data []readingAnswer `json:"data"`
 	}
 
-	err := c.call(ctx, "/api/v2/get_biometrics", firstRevision, map[string]any{
+	err := c.ask(ctx, "/api/v2/get_biometrics", map[string]any{
 		"metricId": metricID,
 		"unitId":   unitID,
 		"start":    from.wire(),
@@ -231,7 +231,7 @@ func (c *Client) AddBiometric(ctx context.Context, biometric Biometric) (string,
 	}
 
 	if answer.ID.String() == "" {
-		return "", fmt.Errorf("%w: no id for the reading added on %s", ErrAnswer, biometric.Day)
+		return "", unansweredf("no id for the reading added on %s", biometric.Day)
 	}
 
 	return answer.ID.String(), nil

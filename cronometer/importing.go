@@ -90,7 +90,7 @@ func (c *Client) ImportRecipe(ctx context.Context, ingredients string) (Imported
 
 	var job jobAnswer
 
-	err := c.call(ctx, "/api/v2/import_recipe", firstRevision, map[string]any{
+	err := c.ask(ctx, "/api/v2/import_recipe", map[string]any{
 		// The route reads a page's recipe or a text's: no page.
 		"url":          "",
 		"ingredients":  ingredients,
@@ -154,7 +154,7 @@ func (c *Client) await(ctx context.Context, job jobAnswer) (*readAnswer, error) 
 
 		job = jobAnswer{}
 
-		err := c.call(ctx, "/api/v2/poll_async_result", firstRevision, map[string]any{
+		err := c.ask(ctx, "/api/v2/poll_async_result", map[string]any{
 			"futureId":   started,
 			"resultType": "recipe",
 		}, &job)

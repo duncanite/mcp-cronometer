@@ -186,7 +186,7 @@ func (c *Client) AddFood(ctx context.Context, food CustomFood) (int64, error) {
 	}
 
 	if answer.ID == 0 {
-		return 0, fmt.Errorf("%w: no id for the food added", ErrAnswer)
+		return 0, unansweredf("no id for the food added")
 	}
 
 	return answer.ID, nil
@@ -469,7 +469,7 @@ func (c *Client) custom(ctx context.Context, foodID int64) (map[string]any, erro
 func (c *Client) whole(ctx context.Context, foodID int64) (map[string]any, error) {
 	var raw json.RawMessage
 
-	err := c.call(ctx, "/api/v2/get_food", firstRevision, map[string]any{"id": foodID}, &raw)
+	err := c.ask(ctx, "/api/v2/get_food", map[string]any{"id": foodID}, &raw)
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +505,7 @@ func (c *Client) save(ctx context.Context, foodID int64, food map[string]any) er
 	}
 
 	if answer.ID != foodID {
-		return fmt.Errorf("%w: the change of food %d answered %d", ErrAnswer, foodID, answer.ID)
+		return unansweredf("the change of food %d answered %d", foodID, answer.ID)
 	}
 
 	return nil

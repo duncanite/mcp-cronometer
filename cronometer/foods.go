@@ -136,7 +136,7 @@ func (c *Client) Search(ctx context.Context, query string) ([]Hit, error) {
 		Foods []hitAnswer `json:"foods"`
 	}
 
-	err := c.call(ctx, "/api/v2/find_food", firstRevision, map[string]any{
+	err := c.ask(ctx, "/api/v2/find_food", map[string]any{
 		"query":   query,
 		"tab":     "ALL",
 		"sources": []string{"All"},
@@ -191,7 +191,7 @@ func (c *Client) foods(ctx context.Context, ids []int64) (map[int64]Food, error)
 		Foods []foodAnswer `json:"foods"`
 	}
 
-	err = c.call(ctx, "/api/v2/get_foods", firstRevision, map[string]any{"ids": ids}, &answer)
+	err = c.ask(ctx, "/api/v2/get_foods", map[string]any{"ids": ids}, &answer)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +273,7 @@ func (c *Client) catalogue(ctx context.Context) (map[int64]Nutrient, error) {
 	// The route takes a day, and the application sends the current one.
 	// What is read of the answer is the catalogue, not that day's amounts,
 	// so the day is not cut by the account's zone, which it may not have.
-	err := c.call(ctx, "/api/v2/get_nutrients", firstRevision, map[string]any{
+	err := c.ask(ctx, "/api/v2/get_nutrients", map[string]any{
 		"day": dayOf(time.Now().UTC()).wire(),
 	}, &answer)
 	if err != nil {
