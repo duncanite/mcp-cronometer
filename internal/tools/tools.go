@@ -127,15 +127,49 @@ type measure struct {
 	Servings  bool    `json:"servings"        jsonschema:"an amount under this measure counts servings, not grams"`
 }
 
+type ingredient struct {
+	FoodID    int64   `json:"foodId"`
+	Grams     float64 `json:"grams"`
+	MeasureID int64   `json:"measureId,omitempty" jsonschema:"the measure Cronometer shows the amount in; the food's gram when left out"`
+}
+
 type food struct {
-	FoodID           int64     `json:"foodId"`
-	Name             string    `json:"name"`
-	Source           string    `json:"source,omitempty"`
-	DefaultMeasureID int64     `json:"defaultMeasureId"`
-	Measures         []measure `json:"measures"`
-	Per              string    `json:"per"               jsonschema:"what the nutrients are for: 100 g or 1 serving"`
-	Nutrients        []content `json:"nutrients"`
-	Warning          string    `json:"warning,omitempty" jsonschema:"what was asked is done, and could not be read back for this answer"`
+	FoodID           int64        `json:"foodId"`
+	Name             string       `json:"name"`
+	Source           string       `json:"source,omitempty"`
+	DefaultMeasureID int64        `json:"defaultMeasureId"`
+	Measures         []measure    `json:"measures"`
+	Per              string       `json:"per"                   jsonschema:"what the nutrients are for: 100 g or 1 serving"`
+	Nutrients        []content    `json:"nutrients"`
+	Ingredients      []ingredient `json:"ingredients,omitempty" jsonschema:"what a recipe is made of"`
+	Warning          string       `json:"warning,omitempty"     jsonschema:"what was asked is done, and could not be read back for this answer"`
+}
+
+type cooked struct {
+	Name         string       `json:"name"`
+	Ingredients  []ingredient `json:"ingredients"            jsonschema:"the foods the recipe is made of, each by its weight"`
+	ServingName  string       `json:"servingName,omitempty"  jsonschema:"what one serving is called; serving when left out"`
+	ServingGrams float64      `json:"servingGrams,omitempty" jsonschema:"what one serving weighs; the whole recipe when left out"`
+	Notes        string       `json:"notes,omitempty"`
+}
+
+type recooked struct {
+	FoodID       int64        `json:"foodId"                 jsonschema:"a recipe the account made"`
+	Name         *string      `json:"name,omitempty"`
+	Ingredients  []ingredient `json:"ingredients,omitempty"  jsonschema:"every ingredient of the recipe, in place of those it has"`
+	ServingGrams *float64     `json:"servingGrams,omitempty" jsonschema:"what one serving weighs"`
+	Notes        *string      `json:"notes,omitempty"`
+}
+
+type discarded struct {
+	FoodID  int64 `json:"foodId"            jsonschema:"a recipe or a saved meal the account made"`
+	Forever bool  `json:"forever,omitempty" jsonschema:"delete it, and with it every diary entry that has it; left out, it is retired and the diary keeps it"`
+}
+
+type discarding struct {
+	FoodID  int64  `json:"foodId"`
+	Forever bool   `json:"forever"`
+	Warning string `json:"warning,omitempty"`
 }
 
 type added struct {
@@ -392,6 +426,24 @@ func Add(server *mcp.Server, client *cronometer.Client) {
 			"and stays in the diary entries that have it.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
 	}, observed("delete_custom_food", handlers.retire))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "add_recipe",
+		Description: "Make a recipe of the account's own from foods and their weights: " +
+			"it holds what they hold. Answers with the recipe as food does.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive},
+	}, observed("add_recipe", handlers.cook))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "update_recipe",
+		Description: "Change a recipe the account made: its name, its ingredients, its serving, its notes. " +
+			"Every diary entry that has the recipe follows.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
+	}, observed("update_recipe", handlers.recook))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "delete_recipe",
+		Description: "Retire a recipe or a saved meal the account made, which keeps the diary entries that have it; " +
+			"or delete it forever, and those entries with it.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive},
+	}, observed("delete_recipe", handlers.discard))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "add_entry",
 		Description: "Log an amount of a food in the diary.",
@@ -806,6 +858,70 @@ func (a account) retire(ctx context.Context, _ *mcp.CallToolRequest, input foodI
 	return nil, gone(input), nil
 }
 
+// mixed is ingredients as the client takes them.
+func mixed(given []ingredient) []cronometer.Ingredient {
+	ingredients := make([]cronometer.Ingredient, 0, len(given))
+	for _, one := range given {
+		ingredients = append(ingredients, cronometer.Ingredient(one))
+	}
+
+	return ingredients
+}
+
+func (a account) cook(ctx context.Context, _ *mcp.CallToolRequest, input cooked) (*mcp.CallToolResult, food, error) {
+	serving := input.ServingName
+	if strings.TrimSpace(serving) == "" {
+		serving = "serving"
+	}
+
+	made, err := a.client.AddRecipe(ctx, cronometer.Recipe{
+		Name: input.Name, Ingredients: mixed(input.Ingredients), Serving: serving, Grams: input.ServingGrams,
+		Notes: input.Notes,
+	})
+	if err != nil {
+		return nil, food{}, fmt.Errorf("making %q: %w", input.Name, err)
+	}
+
+	return nil, a.after(ctx, made, input.Name, "the recipe is made"), nil
+}
+
+func (a account) recook(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input recooked,
+) (*mcp.CallToolResult, food, error) {
+	err := a.client.ChangeRecipe(ctx, input.FoodID, cronometer.RecipeChange{
+		Name: input.Name, Ingredients: mixed(input.Ingredients), Grams: input.ServingGrams, Notes: input.Notes,
+	})
+	if err != nil {
+		return nil, food{}, fmt.Errorf("changing recipe %d: %w", input.FoodID, err)
+	}
+
+	return nil, a.after(ctx, input.FoodID, "", "the recipe is changed"), nil
+}
+
+func (a account) discard(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	input discarded,
+) (*mcp.CallToolResult, discarding, error) {
+	if err := a.client.RemoveRecipe(ctx, input.FoodID, input.Forever); err != nil {
+		return nil, discarding{}, fmt.Errorf("removing recipe %d: %w", input.FoodID, err)
+	}
+
+	out := discarding{FoodID: input.FoodID, Forever: input.Forever}
+
+	// The application takes a recipe it deleted out of the foods logged
+	// lately. The recipe is deleted whether or not that follows.
+	if input.Forever {
+		if err := a.client.Forget(ctx, input.FoodID); err != nil {
+			out.Warning = "the recipe is deleted, and is still among the foods logged lately"
+		}
+	}
+
+	return nil, out, nil
+}
+
 // after is a food a tool has just made or changed, as a tool gives one. It
 // is read for the answer, and when that reading fails the answer is the
 // food's id with a warning: what was done is not answered as not done,
@@ -832,6 +948,10 @@ func (a account) described(ctx context.Context, foodID int64) (food, error) {
 	out := food{
 		FoodID: read.ID, Name: read.Name, Source: read.Source, DefaultMeasureID: read.DefaultMeasureID,
 		Measures: []measure{}, Per: "100 g", Nutrients: contents(read.Nutrients),
+	}
+
+	for _, one := range read.Ingredients {
+		out.Ingredients = append(out.Ingredients, ingredient(one))
 	}
 
 	for _, one := range read.Measures {

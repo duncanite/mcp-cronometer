@@ -36,6 +36,7 @@ const (
 	OatsID        = 1001
 	OatsGramID    = 11
 	OatsCupID     = 12
+	OatsNameID    = 501
 	StewID        = 2002
 	StewServingID = 21
 )
@@ -135,6 +136,9 @@ type Food struct {
 	DefaultMeasureID int64
 	Measures         []Measure
 	Nutrients        map[int64]float64
+	// TranslationID is the id of the food's name; zero for a food that is
+	// given with no name of that kind.
+	TranslationID int64
 }
 
 // API is the fake. A test sets its exported fields between requests; the
@@ -179,6 +183,12 @@ type API struct {
 	// FoodAnswers, when it is not zero, is the id the route that makes and
 	// changes a food answers with, in place of the food's.
 	FoodAnswers int64
+	// DeletionAnswers, when it is not nil, is what the route that deletes a
+	// food answers, in place of its success; the food is deleted all the
+	// same.
+	DeletionAnswers map[string]any
+	// ForgetRefused has the route that forgets foods refuse.
+	ForgetRefused bool
 	// Completed is the days marked complete, written as the API writes them.
 	Completed map[string]bool
 
@@ -208,7 +218,11 @@ func New() *API {
 		Zone: Zone,
 		Foods: map[int64]Food{
 			OatsID: {
-				ID: OatsID, Name: "Rolled oats", Source: "NCCDB", DefaultMeasureID: OatsCupID,
+				ID:               OatsID,
+				Name:             "Rolled oats",
+				Source:           "NCCDB",
+				DefaultMeasureID: OatsCupID,
+				TranslationID:    OatsNameID,
 				Measures: []Measure{
 					{ID: OatsGramID, Name: "g", Type: "Weight", Amount: 1, Value: 1},
 					{ID: OatsCupID, Name: "cup", Type: "Weight", Amount: 1, Value: 80},
@@ -460,6 +474,8 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		"/api/v2/get_recent_foods":      a.getRecentFoods,
 		"/api/v2/get_food":              a.getFood,
 		"/api/v2/add_food":              a.addFood,
+		"/api/v2/del_food":              a.delFood,
+		"/api/v2/delete_recent_foods":   a.deleteRecentFoods,
 		"/api/v2/copy":                  a.copyDay,
 	}[r.URL.Path]
 	if !known {
@@ -688,6 +704,52 @@ func (a *API) getFood(body map[string]any) map[string]any {
 	return whole
 }
 
+// delFood retires a food the account made, or deletes it and with it
+// every diary entry that has it.
+func (a *API) delFood(body map[string]any) map[string]any {
+	asked := integer(body["id"])
+
+	food, known := a.Custom[asked]
+	if !known {
+		return refuse("No such food")
+	}
+
+	done := map[string]any{"result": resultOK}
+	if a.DeletionAnswers != nil {
+		done = a.DeletionAnswers
+	}
+
+	if body["retire"] == true {
+		food["retired"] = true
+
+		return done
+	}
+
+	delete(a.Custom, asked)
+
+	for day, entries := range a.days {
+		a.days[day] = slices.DeleteFunc(entries, func(entry map[string]any) bool {
+			return integer(entry["foodId"]) == asked
+		})
+	}
+
+	return done
+}
+
+func (a *API) deleteRecentFoods(body map[string]any) map[string]any {
+	if a.ForgetRefused {
+		return refuse("Not now")
+	}
+
+	for _, forgotten := range field[[]any](body, "servingFoodIds") {
+		a.Recent = slices.DeleteFunc(a.Recent, func(remembered Remembered) bool {
+			return remembered.FoodID == integer(forgotten)
+		})
+	}
+
+	return map[string]any{"result": resultOK}
+}
+
 // quantityLed is a measure's name that starts with how many it is.
 var quantityLed = regexp.MustCompile(`^\s*(\d+(?:\.\d+)?)\s+(\S.*)$`)
 
@@ -753,10 +815,16 @@ func written(food Food) map[string]any {
 		}
 	}
 
-	return map[string]any{
+	whole := map[string]any{
 		"id": food.ID, "name": food.Name, "source": food.Source,
 		"defaultMeasureId": food.DefaultMeasureID, "measures": food.Measures, "nutrients": nutrients,
 	}
+
+	if food.TranslationID != 0 {
+		whole["translations"] = []map[string]any{{"translationId": food.TranslationID, "name": food.Name}}
+	}
+
+	return whole
 }
 
 func (a *API) getRecentFoods(map[string]any) map[string]any {

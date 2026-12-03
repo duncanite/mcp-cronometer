@@ -65,6 +65,18 @@
       "description": "Retire a food the account made: it leaves the searches, and stays in the diary entries that have it."
     },
     {
+      "name": "add_recipe",
+      "description": "Make a recipe of the account's own from foods and their weights: it holds what they hold. Answers with the recipe as food does."
+    },
+    {
+      "name": "update_recipe",
+      "description": "Change a recipe the account made: its name, its ingredients, its serving, its notes. Every diary entry that has the recipe follows."
+    },
+    {
+      "name": "delete_recipe",
+      "description": "Retire a recipe or a saved meal the account made, which keeps the diary entries that have it; or delete it forever, and those entries with it."
+    },
+    {
       "name": "add_entry",
       "description": "Log an amount of a food in the diary."
     },

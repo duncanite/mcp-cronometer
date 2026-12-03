@@ -43,6 +43,9 @@ const (
 	// written through has said either.
 	resultFail    = "FAIL"
 	resultFailure = "FAILURE"
+	// resultDone is what a route that changes the account says when it
+	// did, where it has nothing else to answer.
+	resultDone = "SUCCESS"
 	// The revisions of the routes, as the application calls them.
 	loginRevision = 2
 	firstRevision = 1

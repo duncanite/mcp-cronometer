@@ -22,6 +22,9 @@ publish that API, and nothing here was checked against Cronometer's servers:
 | `add_custom_food` | Make a food of the account's own from what its label says one serving holds. Answers with the food as `food` does. |
 | `update_custom_food` | Change a food the account made: its name, its serving, what a serving holds, its barcodes. Every diary entry that has the food follows. |
 | `delete_custom_food` | Retire a food the account made: it leaves the searches, and stays in the diary entries that have it. |
+| `add_recipe` | Make a recipe of the account's own from foods and their weights: it holds what they hold. Answers with the recipe as `food` does. |
+| `update_recipe` | Change a recipe the account made: its name, its ingredients, its serving, its notes. Every diary entry that has the recipe follows. |
+| `delete_recipe` | Retire a recipe or a saved meal the account made, which keeps the diary entries that have it; or delete it forever, and those entries with it. |
 | `add_entry` | Log an amount of a food in the diary. |
 | `update_entry` | Change a food entry's amount or measure, or move it to another diary group. |
 | `add_note` | Write a note in a day of the diary. |

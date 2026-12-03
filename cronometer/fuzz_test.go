@@ -75,6 +75,12 @@ func FuzzAnswer(f *testing.F) {
 			`{"id":1,"sessionKey":"k","source":"Custom","measures":[7,{"id":"x","value":"y"}],"nutrients":[1,{"id":205}],"translations":7}`,
 		),
 	)
+	f.Add(
+		200,
+		[]byte(
+			`{"id":1,"sessionKey":"k","source":"Custom","ingredients":[{}],"defaultMeasureId":2,"measures":[{"id":2,"name":"full recipe"}],"foods":[{"id":1,"translations":[{}],"ingredients":[1]}]}`,
+		),
+	)
 	f.Add(401, []byte(``))
 	f.Add(200, []byte(`[]`))
 	f.Add(204, []byte(`{"id":"1","sessionKey":7}`))
@@ -147,8 +153,22 @@ func FuzzAnswer(f *testing.F) {
 				})
 			},
 			"RetireFood": func() error { return client.RetireFood(t.Context(), 1) },
-			"Complete":   func() error { return client.Complete(t.Context(), today, true) },
-			"Copy":       func() error { return client.Copy(t.Context(), today.Add(-1), today) },
+			"AddRecipe": func() error {
+				_, err := client.AddRecipe(t.Context(), cronometer.Recipe{
+					Name: "x", Serving: "bowl", Ingredients: []cronometer.Ingredient{{FoodID: 1, Grams: 1}},
+				})
+
+				return err
+			},
+			"ChangeRecipe": func() error {
+				return client.ChangeRecipe(t.Context(), 1, cronometer.RecipeChange{
+					Grams: new(2.0), Ingredients: []cronometer.Ingredient{{FoodID: 1, Grams: 1}},
+				})
+			},
+			"RemoveRecipe": func() error { return client.RemoveRecipe(t.Context(), 1, false) },
+			"Forget":       func() error { return client.Forget(t.Context(), 1) },
+			"Complete":     func() error { return client.Complete(t.Context(), today, true) },
+			"Copy":         func() error { return client.Copy(t.Context(), today.Add(-1), today) },
 		} {
 			if err := call(); err != nil && !classed(err) {
 				t.Fatalf("%s, HTTP %d %q: %v", name, status, answer, err)

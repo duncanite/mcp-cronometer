@@ -167,6 +167,8 @@ func TestTools(t *testing.T) {
 		"recent_foods":  "reads=true destroys=false", "frequent_foods": "reads=true destroys=false",
 		"add_custom_food": "reads=false destroys=false", "update_custom_food": "reads=false destroys=true",
 		"delete_custom_food": "reads=false destroys=true",
+		"add_recipe":         "reads=false destroys=false", "update_recipe": "reads=false destroys=true",
+		"delete_recipe": "reads=false destroys=true",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("tools: %v, want %v", got, want)
@@ -718,6 +720,135 @@ func TestMadeIsAnsweredAsMade(t *testing.T) {
 	}
 }
 
+// TestRecipes: add_recipe makes a recipe from foods and their weights and
+// answers with it as food does, its ingredients among the rest;
+// update_recipe changes it; delete_recipe retires it, or deletes it
+// forever and says when it is still among the foods logged lately.
+func TestRecipes(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+
+	made, refusal := call(t, session, "add_recipe", map[string]any{
+		"name": "Porridge", "servingGrams": 125,
+		"ingredients": []any{
+			map[string]any{"foodId": cronometertest.OatsID, "grams": 50},
+			map[string]any{"foodId": cronometertest.OatsID, "grams": 200, "measureId": cronometertest.OatsCupID},
+		},
+	})
+	if refusal != "" || made["name"] != "Porridge" || made["per"] != "100 g" ||
+		fmt.Sprint(
+			made["ingredients"],
+		) != "[map[foodId:1001 grams:50 measureId:11] map[foodId:1001 grams:200 measureId:12]]" ||
+		fmt.Sprint(
+			item(t, made, "measures", 0),
+		) != "map[grams:125 measureId:900 name:serving quantity:1 servings:false]" ||
+		fmt.Sprint(
+			item(t, made, "measures", 3),
+		) != "map[grams:250 measureId:903 name:full recipe quantity:1 servings:false]" {
+		t.Fatalf("add_recipe: %v %s", made, refusal)
+	}
+
+	changed, refusal := call(t, session, "update_recipe", map[string]any{
+		"foodId": made["foodId"], "name": "Gruel", "servingGrams": 100,
+		"ingredients": []any{map[string]any{"foodId": cronometertest.OatsID, "grams": 400}},
+	})
+	if refusal != "" || changed["name"] != "Gruel" || len(list(t, changed, "ingredients")) != 1 ||
+		fmt.Sprint(
+			item(t, changed, "measures", 0),
+		) != "map[grams:100 measureId:900 name:serving quantity:1 servings:false]" ||
+		fmt.Sprint(
+			item(t, changed, "measures", 3),
+		) != "map[grams:400 measureId:903 name:full recipe quantity:1 servings:false]" {
+		t.Fatalf("update_recipe: %v %s", changed, refusal)
+	}
+
+	id, isNumber := made["foodId"].(float64)
+	if !isNumber {
+		t.Fatalf("the recipe's id is %v", made["foodId"])
+	}
+
+	api.Log(march7Wire, map[string]any{"foodId": int64(id), "measureId": 900, "grams": 100})
+	api.Recent = []cronometertest.Remembered{{FoodID: int64(id), MeasureID: 900, Grams: 100}}
+
+	gone, refusal := call(t, session, "delete_recipe", map[string]any{"foodId": made["foodId"]})
+	if refusal != "" || fmt.Sprint(gone) != fmt.Sprintf("map[foodId:%v forever:false]", made["foodId"]) ||
+		len(api.Custom) != 1 || len(api.Entries(march7Wire)) != 1 || len(api.Recent) != 1 {
+		t.Fatalf(
+			"delete_recipe, which forgets nothing: %v %s, %d foods kept, the diary %v",
+			gone,
+			refusal,
+			len(api.Custom),
+			api.Entries(march7Wire),
+		)
+	}
+
+	api.ForgetRefused = true
+
+	gone, refusal = call(t, session, "delete_recipe", map[string]any{"foodId": made["foodId"], "forever": true})
+	if refusal != "" || gone["forever"] != true || !strings.Contains(fmt.Sprint(gone["warning"]), "is deleted") ||
+		len(api.Custom) != 0 || len(api.Entries(march7Wire)) != 0 {
+		t.Fatalf("delete_recipe, forever: %v %s, %d foods kept, the diary %v",
+			gone, refusal, len(api.Custom), api.Entries(march7Wire))
+	}
+}
+
+// TestRecipeForgotten: a recipe deleted forever is taken out of the foods
+// logged lately, and the tool then has nothing to warn of.
+func TestRecipeForgotten(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+
+	made, refusal := call(t, session, "add_recipe", map[string]any{
+		"name": "Porridge", "ingredients": []any{map[string]any{"foodId": cronometertest.OatsID, "grams": 50}},
+	})
+	if refusal != "" {
+		t.Fatal(refusal)
+	}
+
+	id, isNumber := made["foodId"].(float64)
+	if !isNumber {
+		t.Fatalf("the recipe's id is %v", made["foodId"])
+	}
+
+	api.Foods[int64(id)] = cronometertest.Food{ID: int64(id), Name: "Porridge"}
+	api.Recent = []cronometertest.Remembered{
+		{FoodID: cronometertest.OatsID, MeasureID: cronometertest.OatsCupID, Grams: 80},
+		{FoodID: int64(id), MeasureID: 900, Grams: 50},
+	}
+
+	gone, refusal := call(t, session, "delete_recipe", map[string]any{"foodId": id, "forever": true})
+	if _, warned := gone["warning"]; refusal != "" || warned || len(api.Recent) != 1 ||
+		api.Recent[0].FoodID != cronometertest.OatsID {
+		t.Fatalf("delete_recipe, forever: %v %s, remembered %v", gone, refusal, api.Recent)
+	}
+}
+
+// TestRecipeMadeIsAnsweredAsMade: a recipe reads its ingredients' foods
+// before it is made; when the reading after fails, the recipe made, or
+// changed, is answered as made.
+func TestRecipeMadeIsAnsweredAsMade(t *testing.T) {
+	t.Parallel()
+
+	session, api := served(t)
+	failing(api, "/api/v2/get_foods", 2)
+
+	oats := []any{map[string]any{"foodId": cronometertest.OatsID, "grams": 50}}
+
+	made, refusal := call(t, session, "add_recipe", map[string]any{"name": "Porridge", "ingredients": oats})
+	if refusal != "" || made["foodId"] != float64(81460655) || made["name"] != "Porridge" || len(api.Custom) != 1 ||
+		!strings.Contains(fmt.Sprint(made["warning"]), "the recipe is made") {
+		t.Fatalf("add_recipe, the recipe made and not read: %v %s, %d foods", made, refusal, len(api.Custom))
+	}
+
+	changed, refusal := call(t, session, "update_recipe", map[string]any{"foodId": made["foodId"], "name": "Gruel"})
+	if refusal != "" || changed["foodId"] != made["foodId"] || api.Custom[81460655]["name"] != "Gruel" ||
+		!strings.Contains(fmt.Sprint(changed["warning"]), "the recipe is changed") {
+		t.Fatalf("update_recipe, the recipe changed and not read: %v %s", changed, refusal)
+	}
+}
+
 // TestToday: a tool given no date answers for today in the account's time
 // zone, which is not the machine's, and logs at the time it is there.
 func TestToday(t *testing.T) {
@@ -890,6 +1021,19 @@ func TestLogs(t *testing.T) {
 		{"update_custom_food", map[string]any{"foodId": cronometertest.OatsID, "name": "Muesli"}, "argument"},
 		{"delete_custom_food", map[string]any{"foodId": 81460655}, "ok"},
 		{"delete_custom_food", map[string]any{"foodId": 9}, "refused"},
+		// The second food the fake makes.
+		{"add_recipe", map[string]any{
+			"name": "Flapjack", "notes": "grandmother's", "servingName": "square", "servingGrams": 60,
+			"ingredients": []any{map[string]any{"foodId": cronometertest.OatsID, "grams": 333}},
+		}, "ok"},
+		{"add_recipe", map[string]any{
+			"name": "Flapjack", "ingredients": []any{map[string]any{"foodId": cronometertest.StewID, "grams": 333}},
+		}, "argument"},
+		{"update_recipe", map[string]any{"foodId": 81460656, "name": "Parkin", "servingGrams": 70}, "ok"},
+		{"update_recipe", map[string]any{"foodId": cronometertest.OatsID, "name": "Parkin"}, "argument"},
+		{"delete_recipe", map[string]any{"foodId": 81460656}, "ok"},
+		{"delete_recipe", map[string]any{"foodId": 81460656, "forever": true}, "ok"},
+		{"delete_recipe", map[string]any{"foodId": 81460656}, "refused"},
 	}
 
 	called := map[string]bool{}
@@ -944,6 +1088,7 @@ func TestLogs(t *testing.T) {
 			noted, "queasy", "bilious", "faint", "2026-03-06", "treadmill", "1342", "211", "37", "83.5",
 			"79.4", "weight", "kg",
 			"granola", "muesli", "handful", "96385074", "9638", "4006381333932", "81460655", "190", "12.5",
+			"flapjack", "parkin", "grandmother", "square", "333", "81460656",
 		} {
 			if text := strings.ToLower(fmt.Sprint(record)); strings.Contains(text, strings.ToLower(word)) {
 				t.Errorf("call %d, %s: the record %v has %q", i, calls[i].tool, record, word)
@@ -1001,6 +1146,10 @@ func TestRefusals(t *testing.T) {
 		"a food not the account's":  {"update_custom_food", map[string]any{"foodId": cronometertest.OatsID, "name": "x"}, "not one the account made"},
 		"a food changed in nothing": {"update_custom_food", map[string]any{"foodId": cronometertest.OatsID}, "nothing to change"},
 		"a food retired, not ours":  {"delete_custom_food", map[string]any{"foodId": cronometertest.OatsID}, "not one the account made"},
+		"a recipe of nothing":       {"add_recipe", map[string]any{"name": "x", "ingredients": []any{}}, "a recipe of no ingredient"},
+		"a recipe of servings":      {"add_recipe", map[string]any{"name": "x", "ingredients": []any{map[string]any{"foodId": cronometertest.StewID, "grams": 100}}}, "is counted in servings"},
+		"a recipe that is a food":   {"update_recipe", map[string]any{"foodId": cronometertest.OatsID, "name": "x"}, "is no recipe the account made"},
+		"a recipe that is none":     {"delete_recipe", map[string]any{"foodId": cronometertest.OatsID, "forever": true}, "is no recipe the account made"},
 		"a note to update_entry":    {"update_entry", map[string]any{"entryId": "note:12", "amount": 2, "date": march7}, "is no food entry"},
 		"a food that is none":       {"food", map[string]any{"foodId": 9}, "no food 9"},
 		"an empty query":            {"search_foods", map[string]any{"query": ""}, "empty query"},

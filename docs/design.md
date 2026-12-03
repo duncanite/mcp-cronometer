@@ -43,6 +43,9 @@ that is not the application, with no notice.
 | Beside the nutrients a food is given, the application keeps protein, fat and carbohydrates a second time as -203, -204 and -205, alcohol as -221, and the carbohydrates that are no fiber as -1205. It keeps a custom food's nutrients to the hundredth. | `client.py` 768-786, 1049-1057 |
 | A measure is `amount` of its `name`, weighing `value` grams in all. Cronometer takes how many a new measure is off the front of its name ("10 pieces"), and not off a measure it already has. The application shows a measure of type "Atomic" as that many of its name, and one of type "Weight" by its amount as a weight. | `client.py` 942-950, 966-977, 1002-1012 |
 | A barcode is kept as its digits, as `get_food` gives a branded food's. | `barcode.py` 6-16 |
+| A recipe is a food with `ingredients`, each with `id` 0, `foodId`, `measureId`, the measure its amount is shown in, `translationId`, the first of the ingredient's `translations`, and `grams` and `value`, its weight. It is made as a food is, with a measure named "full recipe" that weighs what the ingredients do, `comments` for its notes and `properties` of `advancedServingSize` "false". Cronometer keeps the `nutrients` it is sent and works out none: 100 grams of a recipe hold what its ingredients hold, to the millionth. | `client.py` 1145-1251, 1372-1444, 3072-3094 |
+| A recipe whose measures are of type "Recipe" is counted in servings; a saved meal is a recipe with `meal` true. | `client.py` 1161-1166, 1309-1322 |
+| `del_food` takes an `id` and deletes that food of the account's, and every diary entry that has it; with `retire` true it retires the food, which the diary keeps. `delete_recent_foods` takes `servingFoodIds` and `config.call_version` 2, and takes those foods out of the ones logged lately, as the application does of a recipe it deleted. | `client.py` 1079-1139 |
 | A food's nutrients are for 100 grams. Under a measure of type "Recipe" they are for one serving, and a diary entry's `grams` is then a number of servings. | `client.py` 2341-2351 |
 | `get_nutrients` takes a `day`; its answer has `nutrients`, the account's catalogue: `id`, `name`, `unit`, `category`. Energy is 208, protein 203, carbohydrates 205, fat 204. | `client.py` 2118-2139, 73-88 |
 | `get_diary` takes a `day`; its answer has `diary`, the entries, and `summary`, with the energy target at `macros.energy` and the energy consumed at `consumed.total`. | `client.py` 1920-1934, `server.py` 384-393 |
@@ -118,6 +121,12 @@ that is not the application, with no notice.
   out of its reach.
 - **Only the account's own foods are changed**, and a recipe not as a food:
   what the route does of another's food is not known.
+- **An ingredient has a weight.** A food counted in servings holds what
+  one serving holds, and says nothing of what 100 grams of it hold: it is
+  refused as an ingredient, where the proof of concept reads a serving's
+  nutrients as 100 grams'.
+- **A recipe is retired unless told otherwise.** Deleted, it takes with it
+  every diary entry that has it; `delete_recipe` says so of `forever`.
 - **A barcode is checked.** Its last digit checks the others, so a digit
   misread off a label is refused and not kept as a code that never scans.
 - **TLS is go-xhttp's `Classical` level**, the strictest the host accepts.
