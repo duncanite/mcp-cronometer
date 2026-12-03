@@ -117,9 +117,11 @@ that is not the application, with no notice.
   knowing whether Cronometer made it: the fake logs a serving and cuts the
   connection, and the day has the entry. That failure is `ErrUnconfirmed`,
   which a refusal by Cronometer, a request no connection was made for, one
-  asked under a context that is done, which is not sent, and a read never
-  are. A change that is read back, a removal or a target, says what it
-  read. A tool says with it that the change may be done, and
+  asked under a context that is done, which is not sent, and a read are
+  not, of one request. A change that is read back, a removal or a target,
+  says what it read. Shares are three changes, and go by what the account
+  says after them, not by which request failed and how (below). A tool
+  says with it that the change may be done, and
   to read what the account has before asking again: asked again as it is,
   a change that was made is made twice.
 - **No two-factor authentication.** A program that logs in unattended would
@@ -180,7 +182,12 @@ that is not the application, with no notice.
   another, and read back. When one is refused, those set before it, and
   that one, which may have taken all the same, are set back to what they
   were, each that had a value, and the error says what the account then
-  has, read from the account.
+  has, read from the account. That reading settles it: the failure is
+  `ErrUnconfirmed` when the account could not be read, a refusal by
+  Cronometer and a share not sent included, since those set before it may
+  not have been set back, and is not when it was read, an answer lost
+  included. A first share that was not sent is the one failure nothing is
+  put back or read for: nothing was changed.
 - **What a tool did is answered as done.** A tool that made a food, or set
   targets, reads them for its answer. When that reading fails, the answer
   is that it was done, with a warning: a refusal would have the food made

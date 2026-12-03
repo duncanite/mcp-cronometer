@@ -491,16 +491,12 @@ func same(one, other *float64) bool {
 // ErrRefused, and nothing is changed. The three are set one after another
 // and read back: one that did not take is ErrAnswer. When one fails, it and
 // those set before it are set back to what they were, and the error says
-// what the account then has.
+// what the account then has. It is ErrUnconfirmed when that could not be
+// read, and only then. A first share that was not sent changes nothing, and
+// is that failure alone.
 func (c *Client) SetShares(ctx context.Context, protein, carbs, fat float64) error {
-	for _, share := range []float64{protein, carbs, fat} {
-		if !(share >= 0 && share <= allOfIt) {
-			return fmt.Errorf("%w: a share of %v, which is not from 0 to 100", ErrArgument, share)
-		}
-	}
-
-	if total := protein + carbs + fat; math.Abs(total-allOfIt) > near {
-		return fmt.Errorf("%w: shares that add up to %v, not to 100", ErrArgument, total)
+	if err := apportioned(protein, carbs, fat); err != nil {
+		return err
 	}
 
 	done, err := c.edit(ctx)
@@ -529,9 +525,17 @@ func (c *Client) SetShares(ctx context.Context, protein, carbs, fat float64) err
 			continue
 		}
 
+		// Nothing was sent, and nothing before it: there is nothing to put
+		// back, and nothing to read.
+		if index == 0 && unsent(err) {
+			return err
+		}
+
 		// The one that failed may have taken all the same: it is put back
 		// with those before it.
-		return fmt.Errorf("%w; %s", err, c.restore(ctx, before, keys[:index+1]))
+		state, read := c.restore(ctx, before, keys[:index+1])
+
+		return fmt.Errorf("%w; %s", settled(err, read), state)
 	}
 
 	kept, err := c.prefs(ctx)
@@ -549,10 +553,26 @@ func (c *Client) SetShares(ctx context.Context, protein, carbs, fat float64) err
 	return nil
 }
 
+// apportioned is whether three shares can be set: each from 0 to 100, and
+// the three a hundred.
+func apportioned(protein, carbs, fat float64) error {
+	for _, share := range []float64{protein, carbs, fat} {
+		if !(share >= 0 && share <= allOfIt) {
+			return fmt.Errorf("%w: a share of %v, which is not from 0 to 100", ErrArgument, share)
+		}
+	}
+
+	if total := protein + carbs + fat; math.Abs(total-allOfIt) > near {
+		return fmt.Errorf("%w: shares that add up to %v, not to 100", ErrArgument, total)
+	}
+
+	return nil
+}
+
 // restore sets preferences back to what they were, those that had a value,
 // and says what the account then has of the three shares, from the account
-// and not from how the setting back went.
-func (c *Client) restore(ctx context.Context, before map[string]string, keys []string) string {
+// and not from how the setting back went, and whether the account was read.
+func (c *Client) restore(ctx context.Context, before map[string]string, keys []string) (string, bool) {
 	for _, key := range keys {
 		if was, set := before[key]; set {
 			// Whether it took is read below.
@@ -562,7 +582,7 @@ func (c *Client) restore(ctx context.Context, before map[string]string, keys []s
 
 	now, err := c.prefs(ctx)
 	if err != nil {
-		return "what the shares now are could not be read"
+		return "what the shares now are could not be read", false
 	}
 
 	for _, key := range []string{prefShareOfP, prefShareOfC, prefShareOfF} {
@@ -571,11 +591,11 @@ func (c *Client) restore(ctx context.Context, before map[string]string, keys []s
 
 		if had != has || !sameNumber(was, is) {
 			return fmt.Sprintf("the shares were left changed in part: protein %q, carbohydrates %q, fat %q",
-				now[prefShareOfP], now[prefShareOfC], now[prefShareOfF])
+				now[prefShareOfP], now[prefShareOfC], now[prefShareOfF]), true
 		}
 	}
 
-	return "the shares are as they were"
+	return "the shares are as they were", true
 }
 
 // The schedules and the templates of an account's targets are given as

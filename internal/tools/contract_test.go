@@ -1484,6 +1484,18 @@ func TestUnconfirmed(t *testing.T) {
 		}
 	}
 
+	// Shares that were not set, and read as they were, are not to be read
+	// again.
+	api.Prefs["macroIndex"] = "6"
+	api.Fail = func(path string) bool { return path == "/api/v2/set_pref" }
+
+	if _, said = call(t, session, "set_macro_split", map[string]any{
+		"proteinPct": 30, "carbsPct": 40, "fatPct": 30,
+	}); !strings.Contains(said, "the shares are as they were") || strings.Contains(said, "may be done") ||
+		strings.Contains(said, "did not say whether") {
+		t.Errorf("shares read as they were are answered %q", said)
+	}
+
 	// A read that fails is asked again as it is.
 	api.Fail = func(path string) bool { return path == "/api/v2/get_diary" }
 
