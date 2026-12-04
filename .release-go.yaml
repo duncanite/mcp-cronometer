@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# goreleaser — https://goreleaser.com — release automation for mcp-cronometer.
+# Local dry run: `just package && just do release --local --dry-run` (no tag,
+# no publish, artifacts under .build/release/). Real release: `just do release
+# vX.Y.Z` (see .limen/just/release.just).
+version: 2
+
+project_name: mcp-cronometer
+
+dist: .build/release
+
+# The assets are the Claude Desktop extension and its SBOM, made by `just
+# package` before goreleaser runs: in the release workflow's sign job, the
+# only one that holds the signing identity, or locally for a dry run. They
+# ride in via extra_files.
+before:
+  hooks:
+    # What arrived is this version's extension: the recipe in .justfile says
+    # what it asserts.
+    - just verify-assets {{ .Version }}
+
+# The command ships, inside the extension: goreleaser does not build it, since
+# what is published is the build that was signed.
+builds:
+  - id: mcp-cronometer
+    main: ./cmd/mcp-cronometer
+    skip: true
+
+# A dry run is a snapshot, and its version must be the one `just package`
+# packed under: DEV_VERSION in .justfile. goreleaser's default template would
+# name a version nothing was packed as, and verify-assets would find no asset.
+snapshot:
+  version_template: "0.0.0"
+
+# No archives: the extension is already one file.
+archives: []
+
+checksum:
+  # extra_files is what populates it: with no builds, the checksums file would
+  # otherwise be empty.
+  name_template: checksums.txt
+  extra_files:
+    - glob: .build/assets/*.mcpb
+    - glob: .build/assets/*.sbom.json
+
+release:
+  extra_files:
+    - glob: .build/assets/*.mcpb
+    - glob: .build/assets/*.sbom.json
+  # A tag with a prerelease suffix is published as a GitHub prerelease, so it
+  # never becomes the repository's latest release.
+  prerelease: auto
+  # A release that failed halfway is tried again: an asset the first attempt
+  # uploaded is replaced, not refused.
+  replace_existing_artifacts: true
+  # The notes below the header are GitHub's, from the pull requests merged
+  # since the previous tag.
+  header: |
+    A Claude Desktop extension for macOS on Apple silicon. Download `mcp-cronometer_{{ .Version }}_darwin_arm64.mcpb` below and open it with Claude Desktop, which installs it and asks for the Cronometer account's email and password.
+
+changelog:
+  use: github-native
+
+signs:
+  - cmd: just
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - do
+      - release-sign
+      - "${artifact}"
+      - "${signature}"

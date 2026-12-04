@@ -16,9 +16,9 @@
   "license": "MIT",
   "server": {
     "type": "binary",
-    "entry_point": "server/mcp-cronometer",
+    "entry_point": "server/mcp-cronometer.app/Contents/MacOS/mcp-cronometer",
     "mcp_config": {
-      "command": "${__dirname}/server/mcp-cronometer",
+      "command": "${__dirname}/server/mcp-cronometer.app/Contents/MacOS/mcp-cronometer",
       "args": [],
       "env": {
         "CRONOMETER_EMAIL": "${user_config.email}",
