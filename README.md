@@ -51,16 +51,19 @@ has none in Cronometer is refused.
 
 ## Installing it in Claude Desktop
 
-The server is a Claude Desktop extension for macOS, one `.mcpb` file a user.
-On the Mac it is for:
+The server is a Claude Desktop extension for macOS on Apple silicon, one
+`.mcpb` file. An Intel Mac is not supported.
+
+From the source, on the Mac it is for:
 
 ```
 just package
 ```
 
-writes `.build/mcp-cronometer.mcpb`, which holds the server built for that
-Mac's processor. Opening the file with Claude Desktop installs it and asks
-for:
+writes `.build/assets/mcp-cronometer_0.0.0_darwin_arm64.mcpb`, the extension
+signed ad hoc.
+
+Opening the file with Claude Desktop installs it and asks for:
 
 - the account's **email** and **password**. Claude Desktop keeps the
   password in the system keychain and hands both to the server each time it
