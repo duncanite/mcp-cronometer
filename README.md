@@ -54,14 +54,25 @@ has none in Cronometer is refused.
 The server is a Claude Desktop extension for macOS on Apple silicon, one
 `.mcpb` file. An Intel Mac is not supported.
 
+A release has it as `mcp-cronometer_<version>_darwin_arm64.mcpb`, on the
+[releases page](https://github.com/duncanite/mcp-cronometer/releases). The
+server in it is signed with a Developer ID and notarized by Apple, and the
+file is attested as built by the release workflow from the tag:
+
+```
+gh attestation verify mcp-cronometer_<version>_darwin_arm64.mcpb \
+  --repo duncanite/mcp-cronometer --source-ref refs/tags/v<version> \
+  --signer-workflow farcloser/limen/.github/workflows/limen-release-apple.yaml
+```
+
 From the source, on the Mac it is for:
 
 ```
 just package
 ```
 
-writes `.build/assets/mcp-cronometer_0.0.0_darwin_arm64.mcpb`, the extension
-signed ad hoc.
+writes `.build/assets/mcp-cronometer_0.0.0_darwin_arm64.mcpb`, the same
+extension signed ad hoc.
 
 Opening the file with Claude Desktop installs it and asks for:
 

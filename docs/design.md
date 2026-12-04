@@ -203,6 +203,46 @@ that is not the application, with no notice.
   misread off a label is refused and not kept as a code that never scans.
 - **TLS is go-xhttp's `Classical` level**, the strictest the host accepts.
 
+## The release
+
+A release is one file, the Claude Desktop extension, and its SBOM. It is
+made by limen's Apple release lane (`.github/workflows/release.yaml`,
+limen's `book/releasing.md`): the tag is the human's, signed; one job holds
+the Developer ID and the notarization key, builds, signs and notarizes, and
+publishes nothing; another holds neither, verifies what it was handed and
+publishes it, signed keyless and attested.
+
+- **The server is a bundle in the extension**, `server/mcp-cronometer.app`,
+  and the manifest starts the binary in it by its path. A command-line
+  binary can be notarized and cannot carry its ticket: a ticket is stapled
+  to a bundle, a disk image or an installer package. In a bundle the server
+  has its ticket with it, so macOS asks nobody when it first runs, and
+  limen's recipes for a bundle (`apple-notarize`, `apple-verify-signed`,
+  `apple-verify-notarized`) are used as they are. The bundle is never opened
+  as an application, and says so (`LSBackgroundOnly`).
+- **It is notarized, which limen's policy does not ask of a command-line
+  binary.** The policy notarizes what a human installs and not a binary a
+  tool fetches, since nothing evaluates that one. This binary is in a file a
+  person downloads and opens. Whether macOS evaluates it when Claude Desktop
+  starts it was not established: the Claude Desktop looked at (7.37095.0)
+  neither is sandboxed nor declares `LSFileQuarantineEnabled`, which
+  suggests that what it unpacks carries no quarantine attribute and that
+  Gatekeeper is not asked, and no extension downloaded from a release was
+  observed. Signed and notarized, the server runs either way, and also when
+  a person unpacks the file and starts the server themselves.
+- **Apple silicon alone.** darwin/arm64 is the one macOS platform the lint
+  and the tests run for; the extension's manifest can name an operating
+  system and not a processor, so an Intel Mac installs the extension and
+  cannot start the server.
+- **The extension is packed with zip.** Claude Desktop reads the file, and
+  the bundle has nothing a zip loses, no link and no extended attribute:
+  `verify-assets` checks the signature and the ticket of the bundle that
+  comes out of the file, not of the one that went in.
+- **The extension is not signed as an extension.** The MCPB format has a
+  signature of its own, made with a certificate and a private key that
+  would have to be kept. The release is signed keyless and attested, which
+  names the workflow and the tag it was built from.
+
 ## Toward a service
 
 A service for several users, reached by Claude's mobile and web applications,

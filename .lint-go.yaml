@@ -98,6 +98,3 @@ golangci:
       wrapcheck:
         ignore-package-globs:
           - github.com/duncanite/mcp-cronometer/*
-commands:
-  unshipped:
-    - ./cmd/mcp-cronometer
