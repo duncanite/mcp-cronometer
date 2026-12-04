@@ -242,6 +242,9 @@ publishes it, signed keyless and attested.
   signature of its own, made with a certificate and a private key that
   would have to be kept. The release is signed keyless and attested, which
   names the workflow and the tag it was built from.
+- **Every pull request packs the extension** as a release does, short of
+  the identity, and runs goreleaser's dry run over it (`ci.yaml`,
+  `package`): the release is not the first run of its own recipes.
 
 ## Toward a service
 

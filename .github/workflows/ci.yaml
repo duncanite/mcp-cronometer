@@ -32,12 +32,36 @@ jobs:
       #   os: '["ubuntu-24.04", "macos-15"]'
       #   submodules: recursive
 
+  # The extension, packed as a release packs it short of the identity: signed
+  # ad hoc, nothing notarized, then goreleaser's dry run over it, whose before
+  # hook is `verify-assets`. Without it the first run of `package` in the
+  # release lane would be a release's own.
+  package:
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install hermetic (pinned, verified)
+        uses: ./.github/actions/setup-hermetic
+
+      - name: Pack the extension and rehearse the release
+        shell: bash
+        run: |
+          just package
+          # shellcheck disable=SC1010 # `do` is just's shared-task namespace, not the shell keyword.
+          just do release --local --dry-run
+
   # The ONE required status check (defaultRequiredChecks in
   # internal/github/audit.go). Requiring the lanes by name would bake the
   # runner list into every ruleset; this job collapses them to one stable
   # name. A project job joins `needs` and the assertion below.
   gate:
-    needs: [limen]
+    needs: [limen, package]
     # always(), and the result asserted explicitly. Without always() a failed
     # or cancelled dependency SKIPS this job instead of failing it, and a
     # skipped required check does not block a merge — branch protection that
@@ -53,7 +77,8 @@ jobs:
           # Via env, never interpolated into the script: the shell sees data,
           # not something the expression layer can rewrite into code.
           RESULT: ${{ needs.limen.result }}
+          PACKAGE: ${{ needs.package.result }}
         shell: bash
         run: |
-          printf 'limen: %s\n' "$RESULT"
-          [ "$RESULT" = "success" ]
+          printf 'limen: %s\npackage: %s\n' "$RESULT" "$PACKAGE"
+          [ "$RESULT" = "success" ] && [ "$PACKAGE" = "success" ]
