@@ -1,9 +1,11 @@
 package cronometer_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -20,7 +22,9 @@ import (
 //     answer (HTTP 500 and above), or does not say the change was made;
 //   - a change Cronometer refused, one no connection was made for, one
 //     asked under a context that is done, one that follows a login that
-//     failed, and any read, do not.
+//     failed, and any read, do not;
+//   - shares, which are three changes, go by what the account says after
+//     them and not by which request failed (targets_test.go).
 
 // losing is a transport that carries the requests to one path and loses
 // their answers.
@@ -59,6 +63,50 @@ func (s *saying) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp.Body = io.NopCloser(strings.NewReader(s.answer))
 	resp.ContentLength = int64(len(s.answer))
 	resp.Header.Del("Content-Length")
+
+	return resp, nil
+}
+
+// meddling is a transport that, for one path, fails the requests from the
+// nth on as ones no connection was made for, or calls back once the API
+// has answered one in full.
+type meddling struct {
+	base  http.RoundTripper
+	path  string
+	from  int
+	seen  int
+	after func()
+}
+
+var errNoLine = &net.OpError{Op: "dial", Net: "tcp", Err: net.UnknownNetworkError("no line")}
+
+func (m *meddling) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !strings.HasSuffix(req.URL.Path, m.path) {
+		return m.base.RoundTrip(req)
+	}
+
+	m.seen++
+
+	if m.from > 0 && m.seen >= m.from {
+		return nil, errNoLine
+	}
+
+	resp, err := m.base.RoundTrip(req)
+	if err != nil || m.after == nil {
+		return resp, err
+	}
+
+	// Read whole: what after does is not to cut the answer.
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	if err != nil {
+		return nil, err
+	}
+
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+
+	m.after()
 
 	return resp, nil
 }
@@ -354,7 +402,8 @@ func TestNotSent(t *testing.T) {
 	cancel()
 
 	err := client.Complete(done, day(t, march7), true)
-	if !errors.Is(err, context.Canceled) || errors.Is(err, cronometer.ErrUnconfirmed) {
+	if !errors.Is(err, context.Canceled) || errors.Is(err, cronometer.ErrUnconfirmed) ||
+		!strings.Contains(said(err), "/api/v2/set_complete was not sent") {
 		t.Fatalf("a change under a context that is done: %v", err)
 	}
 

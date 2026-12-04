@@ -503,7 +503,7 @@ func (c *Client) send(ctx context.Context, method, route string, header http.Hea
 	// Under a context that is done nothing is sent, and the failure says
 	// so: the transport's would not.
 	if done := ctx.Err(); done != nil {
-		return fmt.Errorf("%s %s was not sent: %w", method, route, done)
+		return &unsentError{request: method + " " + route, cause: done}
 	}
 
 	err := c.carry(ctx, method, route, header, body, into)
@@ -530,18 +530,59 @@ func unconfirmed(err error) error {
 		unsent(err):
 		return err
 	default:
-		return fmt.Errorf("%w: %w", ErrUnconfirmed, err)
+		return &unconfirmedError{cause: err}
 	}
 }
 
 // unansweredf is the failure of a change that was answered, when the answer
 // does not say that the change was made: it may be, as when no answer came.
 func unansweredf(format string, values ...any) error {
-	return fmt.Errorf("%w: %w: %s", ErrUnconfirmed, ErrAnswer, fmt.Sprintf(format, values...))
+	return &unconfirmedError{cause: fmt.Errorf("%w: %s", ErrAnswer, fmt.Sprintf(format, values...))}
 }
 
-// unsent reports the failure of a request no connection was made for.
+// unconfirmedError is a failure under ErrUnconfirmed, and the failure apart
+// from it: a call that then reads the account says the failure alone.
+type unconfirmedError struct {
+	cause error
+}
+
+func (u *unconfirmedError) Error() string { return ErrUnconfirmed.Error() + ": " + u.cause.Error() }
+
+func (u *unconfirmedError) Unwrap() []error { return []error{ErrUnconfirmed, u.cause} }
+
+// settled is the failure of a change by what the account says after it,
+// and not by what the request was answered: under ErrUnconfirmed when the
+// account could not be read, and never when it was.
+func settled(err error, read bool) error {
+	open, was := errors.AsType[*unconfirmedError](err)
+
+	switch {
+	case read && was:
+		return open.cause
+	case !read && !was:
+		return &unconfirmedError{cause: err}
+	default:
+		return err
+	}
+}
+
+// unsentError is a request that was not sent, its context being done.
+type unsentError struct {
+	request string
+	cause   error
+}
+
+func (u *unsentError) Error() string { return u.request + " was not sent: " + u.cause.Error() }
+
+func (u *unsentError) Unwrap() error { return u.cause }
+
+// unsent reports the failure of a request that was not sent: its context
+// was done before it, or no connection was made for it.
 func unsent(err error) bool {
+	if _, held := errors.AsType[*unsentError](err); held {
+		return true
+	}
+
 	// Every one of the chain: through a proxy the dial's error is inside
 	// another.
 	for {

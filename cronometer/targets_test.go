@@ -12,9 +12,12 @@ package cronometer_test
 //   - shares are put back as they were when one of the three fails.
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -390,6 +393,9 @@ func TestSetShares(t *testing.T) {
 	}
 }
 
+// unread is what an error says of shares the account could not be read for.
+const unread = "what the shares now are could not be read"
+
 // failing has the API answer a 502 to a route from its nth request on.
 func failing(api *cronometertest.API, route string, from int) {
 	seen := 0
@@ -405,7 +411,8 @@ func failing(api *cronometertest.API, route string, from int) {
 
 // TestSetSharesPutBack: when one of the three is refused, it and those set
 // before it are set back to what they were, and the error says what the
-// account then has, read from the account.
+// account then has, read from the account. It is ErrUnconfirmed when the
+// account could not be read, and only then.
 func TestSetSharesPutBack(t *testing.T) {
 	t.Parallel()
 
@@ -458,13 +465,28 @@ func TestSetSharesPutBack(t *testing.T) {
 			`the shares were left changed in part: protein "30.0", carbohydrates "50.0", fat "30.0"`,
 			"map[macroCarbs:50.0 macroIndex:6 macroLipids:30.0 macroProtein:30.0]",
 		},
+		// Nothing was set before the first, and it is put back and read
+		// for all the same: a refusal may have taken.
+		"the first refused, for good": {
+			func(api *cronometertest.API) { api.PrefRefused = "macroProtein" },
+			"the shares are as they were",
+			"map[macroCarbs:50.0 macroIndex:6 macroLipids:30.0 macroProtein:20.0]",
+		},
+		"the first refused, the account not to be read after": {
+			func(api *cronometertest.API) {
+				api.PrefRefused = "macroProtein"
+				failing(api, "/api/v2/get_profile", 2)
+			},
+			unread,
+			"map[macroCarbs:50.0 macroIndex:6 macroLipids:30.0 macroProtein:20.0]",
+		},
 		// The account is read once before the shares are set, and not after.
 		"the account not to be read after": {
 			func(api *cronometertest.API) {
 				api.PrefRefused = "macroCarbs"
 				failing(api, "/api/v2/get_profile", 2)
 			},
-			"what the shares now are could not be read",
+			unread,
 			"map[macroCarbs:50.0 macroIndex:6 macroLipids:30.0 macroProtein:20.0]",
 		},
 	} {
@@ -475,8 +497,114 @@ func TestSetSharesPutBack(t *testing.T) {
 		// Three shares that are none of those the account has.
 		err := client.SetShares(t.Context(), 30, 45, 25)
 		if !errors.Is(err, cronometer.ErrRefused) || !strings.Contains(said(err), attempt.says) ||
+			errors.Is(err, cronometer.ErrUnconfirmed) != (attempt.says == unread) ||
 			fmt.Sprint(api.Prefs) != attempt.prefs {
 			t.Errorf("%s: %v, the account has %v", name, err, api.Prefs)
+		}
+	}
+}
+
+// TestSetSharesUnanswered: shares Cronometer set and gave no answer for are
+// set back, and are not ErrUnconfirmed once the account says what it has;
+// they are when the account cannot be read.
+func TestSetSharesUnanswered(t *testing.T) {
+	t.Parallel()
+
+	const before = "map[macroCarbs:50.0 macroIndex:6 macroLipids:30.0 macroProtein:20.0]"
+
+	for says, arrange := range map[string]func(api *cronometertest.API){
+		"the shares are as they were": func(*cronometertest.API) {},
+		unread:                        func(api *cronometertest.API) { failing(api, "/api/v2/get_profile", 2) },
+	} {
+		client, api := lossy(t, "/api/v2/set_pref")
+		api.Prefs = map[string]any{
+			"macroIndex": "6", "macroProtein": "20.0", "macroCarbs": "50.0", "macroLipids": "30.0",
+		}
+		arrange(api)
+
+		err := client.SetShares(t.Context(), 30, 45, 25)
+		if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(said(err), says) ||
+			errors.Is(err, cronometer.ErrUnconfirmed) != (says == unread) ||
+			strings.Contains(said(err), "did not say whether") != (says == unread) ||
+			fmt.Sprint(api.Prefs) != before {
+			t.Errorf("%s: %v, the account has %v", says, err, api.Prefs)
+		}
+
+		// Protein was set, and set back.
+		if got := asked(api, "/api/v2/set_pref"); got != 2 {
+			t.Errorf("%s: %d preferences were written", says, got)
+		}
+	}
+}
+
+// TestSetSharesNotSent: shares whose first setting was not sent change
+// nothing, and are that failure alone, with nothing put back and nothing
+// read: no connection, or the caller gone. One not sent after another was
+// set is put back and read as any other.
+func TestSetSharesNotSent(t *testing.T) {
+	t.Parallel()
+
+	gone, leave := context.WithCancel(t.Context())
+	defer leave()
+
+	for name, attempt := range map[string]struct {
+		meddling meddling
+		leaves   bool
+		is       error
+		written  int
+		read     int
+		says     string
+	}{
+		"no connection for the first": {
+			meddling{path: "/api/v2/set_pref", from: 1}, false, errNoLine, 0, 1, "",
+		},
+		"the caller gone before the first": {
+			meddling{path: "/api/v2/get_profile", after: leave}, true, context.Canceled, 0, 1, "",
+		},
+		// Protein is set, and no setting back is sent: the account says so.
+		"no connection for the second": {
+			meddling{path: "/api/v2/set_pref", from: 2},
+			false, errNoLine, 1, 2,
+			`the shares were left changed in part: protein "30.0", carbohydrates "50.0", fat "30.0"`,
+		},
+	} {
+		api := cronometertest.New()
+		t.Cleanup(api.Close)
+
+		api.Prefs = map[string]any{
+			"macroIndex": "6", "macroProtein": "20.0", "macroCarbs": "50.0", "macroLipids": "30.0",
+		}
+		// An account that cannot be read after: one that is, is not
+		// ErrUnconfirmed whatever was sent.
+		if attempt.says == "" {
+			failing(api, "/api/v2/get_profile", 2)
+		}
+
+		attempt.meddling.base = api.Client().Transport
+		client := cronometer.New(account(), cronometer.Options{
+			BaseURL: api.URL, HTTP: &http.Client{Transport: &attempt.meddling},
+		})
+
+		ctx := t.Context()
+		if attempt.leaves {
+			ctx = gone
+		}
+
+		err := client.SetShares(ctx, 30, 45, 25)
+		if !errors.Is(err, attempt.is) || errors.Is(err, cronometer.ErrUnconfirmed) ||
+			!strings.Contains(said(err), attempt.says) || strings.Contains(said(err), unread) {
+			t.Errorf("%s: %v", name, err)
+		}
+
+		if written, read := asked(
+			api,
+			"/api/v2/set_pref",
+		), asked(
+			api,
+			"/api/v2/get_profile",
+		); written != attempt.written ||
+			read != attempt.read {
+			t.Errorf("%s: %d preferences were written and the account was read %d times", name, written, read)
 		}
 	}
 }
