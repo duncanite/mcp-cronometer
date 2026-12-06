@@ -1,7 +1,7 @@
 github.com/forkcloser/go-telemetry v0.0.0-20261205195553-169ef6e6cf8e h1:u/m8KudxW9ytKpwPOR4b2ThRGlKQuj/ha+x1SdvpmKg=
 github.com/forkcloser/go-telemetry v0.0.0-20261205195553-169ef6e6cf8e/go.mod h1:cCqF32DZa00abdBdu/qLzp+deMuwifCj7CaHDasHRQU=
-github.com/forkcloser/go-xhttp v0.0.0-20261204000318-827e395f1aeb h1:8StFEHBxcf1OtUg7XGZat1W9B4OffN51x6w+xCeE2vs=
-github.com/forkcloser/go-xhttp v0.0.0-20261204000318-827e395f1aeb/go.mod h1:mD5zcofiVbFJuKiOMTIWfgrz/E0j10Z7LNBnCUfrbbU=
+github.com/forkcloser/go-xhttp v0.0.0-20261206040941-5cb03c7218ee h1:w/BlqYtZaeYGHnrskRJnHCjqCQ+V70XszycAcXzEWZo=
+github.com/forkcloser/go-xhttp v0.0.0-20261206040941-5cb03c7218ee/go.mod h1:TuaObrsXR3ogHa9byHxF2XA4xdrbRklDkgyVCSm7kQ0=
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
 github.com/golang-jwt/jwt/v5 v5.3.1/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
