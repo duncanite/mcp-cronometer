@@ -3,7 +3,7 @@ module github.com/duncanite/mcp-cronometer
 go 1.26.0
 
 require (
-	github.com/forkcloser/go-telemetry v0.0.0-20261202001319-588b219f58ea
+	github.com/forkcloser/go-telemetry v0.0.0-20261205195553-169ef6e6cf8e
 	github.com/forkcloser/go-xhttp v0.0.0-20261204000318-827e395f1aeb
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 )
