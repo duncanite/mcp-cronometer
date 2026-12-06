@@ -16,9 +16,11 @@ Below, `client.py` and `server.py` are that repository's
 commit.
 
 **Nothing here was checked against Cronometer's servers**, for want of an
-account, but for one thing: the host accepts TLS 1.3 with a classical key
-exchange (X25519) and ends a handshake that offers a post-quantum hybrid
-exchange alone (probed on 2026-12-01 with go-xhttp at its two levels).
+account, but for one thing, its TLS (probed on 2026-12-05 with go-xhttp at
+each pair of its levels): the host takes TLS 1.3 with the post-quantum hybrid
+key exchange on P-384, `SecP384r1MLKEM1024`, alone, and every certificate of
+its chain, the root's included, has an RSA key of 2048 bits. Its offer moves:
+on 2026-12-01 it ended a handshake that offered hybrid exchanges alone.
 
 The API is not ours and is not documented: it may change, or refuse a client
 that is not the application, with no notice.
@@ -201,7 +203,17 @@ that is not the application, with no notice.
   Cronometer does.
 - **A barcode is checked.** Its last digit checks the others, so a digit
   misread off a label is refused and not kept as a code that never scans.
-- **TLS is go-xhttp's `Classical` level**, the strictest the host accepts.
+- **TLS is go-xhttp's `HybridP384` level, with keys at `AnyKeys`.** The
+  first is the strictest key exchange there is, and the host accepts it. The
+  second is the one level that takes the host's chain, of RSA keys of 2048
+  bits. A host that stops offering that exchange is refused, and no tool
+  answers until a release names a lower level.
+- **The telemetry endpoint is reached at `AnyHybrid` with `AnyKeys`**: a
+  post-quantum hybrid key exchange, any of Go's three, and whatever keys its
+  chain has. It is the operator's receiver, not a host this server knows:
+  go-xhttp's strictest levels, which its transport has unless told, leave
+  out nearly every receiver there is. One that offers no hybrid exchange
+  gets nothing, as before those levels had names.
 
 ## The release
 

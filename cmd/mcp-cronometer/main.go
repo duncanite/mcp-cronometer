@@ -62,7 +62,14 @@ func main() {
 		return
 	}
 
-	observing := telemetry.Config{Endpoint: os.Getenv(envTelemetry), Service: name, Version: version}
+	// The endpoint is the operator's, any receiver: its transport's zero
+	// value reaches next to none of them (docs/design.md).
+	observing := telemetry.Config{
+		Endpoint:  os.Getenv(envTelemetry),
+		Transport: xhttp.Config{TLS: xhttp.AnyHybrid, Certificates: xhttp.AnyKeys},
+		Service:   name,
+		Version:   version,
+	}
 
 	// Watch and New panic on an endpoint they cannot send to.
 	if endpoint, err := url.Parse(
@@ -104,9 +111,9 @@ func run(observing telemetry.Config) int {
 		return exitUsage
 	}
 
-	// Classical: the host ends a handshake that offers a post-quantum hybrid
-	// key exchange alone (docs/design.md).
-	carrier := xhttp.NewClient(xhttp.Config{TLS: xhttp.Classical})
+	// AnyKeys: every certificate of the host's chain has an RSA key of 2048
+	// bits, which no other level takes (docs/design.md).
+	carrier := xhttp.NewClient(xhttp.Config{TLS: xhttp.HybridP384, Certificates: xhttp.AnyKeys})
 	// Which request is sent again is the client's to say, request by
 	// request: a write that is sent twice is made twice.
 	carrier.Transport = retry.NewTransport(carrier.Transport, retry.Options{Retries: retries, MaxBackoff: longestWait})

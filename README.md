@@ -81,7 +81,8 @@ Opening the file with Claude Desktop installs it and asks for:
   starts it. The server keeps them in memory, logs in at the first tool call,
   and writes nothing to disk;
 - optionally, a **telemetry endpoint**: the https URL of an OTLP/HTTP
-  receiver for the server's logs and crash reports. They say which tool was
+  receiver for the server's logs and crash reports, one that takes TLS 1.3
+  with a post-quantum hybrid key exchange. They say which tool was
   called, how the call ended and how long it took, and nothing of the
   account's data. With none, nothing is sent. With one, the server runs as
   two processes, the second there to report a crash of the first, and both

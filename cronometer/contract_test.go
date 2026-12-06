@@ -467,10 +467,13 @@ func TestSearchAndFood(t *testing.T) {
 	}
 
 	energy := cronometer.Content{
-		Nutrient: cronometer.Nutrient{ID: cronometertest.Energy, Name: "Energy", Unit: "kcal", Category: "General"},
+		ID:       cronometertest.Energy,
+		Name:     "Energy",
+		Unit:     "kcal",
+		Category: "General",
 		Amount:   380,
 	}
-	fiber := cronometer.Content{Nutrient: cronometer.Nutrient{ID: cronometertest.Fiber}, Amount: 10}
+	fiber := cronometer.Content{ID: cronometertest.Fiber, Amount: 10}
 
 	if len(food.Nutrients) != 5 || food.Nutrients[0] != energy || food.Nutrients[4] != fiber {
 		t.Fatalf("nutrients: %+v", food.Nutrients)
