@@ -1,6 +1,6 @@
 module github.com/duncanite/mcp-cronometer
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/forkcloser/go-telemetry v0.0.0-20261205195553-169ef6e6cf8e
