@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/forkcloser/go-telemetry v0.0.0-20261206171644-52f767e85f85
-	github.com/forkcloser/go-xhttp v0.0.0-20261206154233-e272fcedd787
+	github.com/forkcloser/go-xhttp v0.0.0-20261206183941-9eb57732f38e
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 )
 
