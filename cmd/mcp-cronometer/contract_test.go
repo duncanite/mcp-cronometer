@@ -256,6 +256,35 @@ func TestServes(t *testing.T) {
 	}
 }
 
+// refusing is a loopback address that refuses connections until the test
+// ends: the near end of a connection the test keeps open, which the system
+// gives to nobody that asks for any port. A port listened at and given back
+// is not one: a test server of the same run is handed it, and answers. The
+// near end is bound before it connects: Linux gives a port taken in
+// connecting to another connection as well, the command's to that very port
+// included, which would then be connected to itself.
+func refusing(t *testing.T) string {
+	t.Helper()
+
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = listener.Close() })
+
+	dialer := &net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}}
+
+	held, err := dialer.DialContext(t.Context(), "tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = held.Close() })
+
+	return held.LocalAddr().String()
+}
+
 // TestSendsAgain: a request that found no connection is sent again, three
 // times, after waits that double from half a second and are drawn within a
 // quarter of that; then the tool answers that it failed. The command is
@@ -264,17 +293,7 @@ func TestServes(t *testing.T) {
 func TestSendsAgain(t *testing.T) {
 	t.Parallel()
 
-	// An address nothing listens at: one that was just given back.
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	nowhere := "http://" + listener.Addr().String()
-
-	if err = listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	nowhere := "http://" + refusing(t)
 
 	_, environment := settings(t, account())
 	maps.Copy(environment, map[string]string{
