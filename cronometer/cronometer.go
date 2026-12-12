@@ -154,6 +154,35 @@ type Client struct {
 	held func() *secrets
 }
 
+// New is a client for the account the credentials are for. Nothing is sent
+// until a method is called: the first logs in, and a call whose session
+// Cronometer no longer knows logs in again, once.
+func New(credentials Credentials, opts Options) *Client {
+	state := &secrets{credentials: credentials, editing: make(chan struct{}, 1)}
+
+	client := &Client{
+		base: opts.BaseURL,
+		http: opts.HTTP,
+		held: func() *secrets { return state },
+	}
+
+	if client.base == "" {
+		client.base = BaseURL
+	}
+
+	if client.http == nil {
+		client.http = http.DefaultClient
+	}
+
+	// A redirect is answered to the caller as the refusal it is, and never
+	// followed: where it leads would be sent the password, or the session.
+	unfollowing := *client.http
+	unfollowing.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client.http = &unfollowing
+
+	return client
+}
+
 // Format keeps what a Client holds out of a formatted value, whatever the
 // verb, and whether the Client is held by value or by pointer.
 func (Client) Format(state fmt.State, _ rune) { _, _ = io.WriteString(state, "cronometer client") }
@@ -187,35 +216,6 @@ type session struct {
 	token string
 	// zone is the account's time zone; nil when the account has none.
 	zone *time.Location
-}
-
-// New is a client for the account the credentials are for. Nothing is sent
-// until a method is called: the first logs in, and a call whose session
-// Cronometer no longer knows logs in again, once.
-func New(credentials Credentials, opts Options) *Client {
-	state := &secrets{credentials: credentials, editing: make(chan struct{}, 1)}
-
-	client := &Client{
-		base: opts.BaseURL,
-		http: opts.HTTP,
-		held: func() *secrets { return state },
-	}
-
-	if client.base == "" {
-		client.base = BaseURL
-	}
-
-	if client.http == nil {
-		client.http = http.DefaultClient
-	}
-
-	// A redirect is answered to the caller as the refusal it is, and never
-	// followed: where it leads would be sent the password, or the session.
-	unfollowing := *client.http
-	unfollowing.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	client.http = &unfollowing
-
-	return client
 }
 
 // edit waits for its turn to change a food of the account's, one change at
