@@ -121,11 +121,12 @@ verify-assets version=DEV_VERSION:
     bundled=$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")
     [ "$bundled" = "$version" ] || fail "the bundle is version '$bundled', expected '$version'"
     just do apple-verify-signed "$app"
-    # Captured, then searched: piped into grep -q, which closes the pipe at
-    # its match, codesign is killed by SIGPIPE under pipefail.
+    # Captured, then searched from a here-string, never through a pipe: grep
+    # -q closes a pipe at its match, and what writes into it is then killed
+    # by SIGPIPE, which pipefail makes the pipeline's failure.
     details=$(codesign -d --verbose=2 "$app" 2>&1) || fail "codesign -d on {{ APP }}: $details"
-    printf '%s\n' "$details" | grep -q '^CodeDirectory .*flags=0x[0-9a-f]*(.*runtime.*)' || fail "the bundle is not signed under the hardened runtime"
-    if printf '%s\n' "$details" | grep -q '^Authority=Developer ID Application'; then
+    grep -q '^CodeDirectory .*flags=0x[0-9a-f]*(.*runtime.*)' <<< "$details" || fail "the bundle is not signed under the hardened runtime"
+    if grep -q '^Authority=Developer ID Application' <<< "$details"; then
         just do apple-verify-notarized "$app"
     fi
     reported=$("$server" --version)
