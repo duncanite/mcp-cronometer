@@ -1,5 +1,5 @@
-github.com/forkcloser/go-telemetry v0.0.0-20261216000419-751e8ac67bdc h1:D9M6z8YlyAcFitIpFbzUf2si1aqFON7MvkUBXQnjM3Y=
-github.com/forkcloser/go-telemetry v0.0.0-20261216000419-751e8ac67bdc/go.mod h1:DRAU6hAKt7j2Un5wxvkHSgprM8tKKjGMgy6xvrO8MLs=
+github.com/forkcloser/go-telemetry v0.0.0-20261217015121-c1fd2763c488 h1:QVqVV9FiTD8SznRud9G+4DL7/do2aHfor0Kea6R9RE8=
+github.com/forkcloser/go-telemetry v0.0.0-20261217015121-c1fd2763c488/go.mod h1:DRAU6hAKt7j2Un5wxvkHSgprM8tKKjGMgy6xvrO8MLs=
 github.com/forkcloser/go-xhttp v0.0.0-20261206183941-9eb57732f38e h1:1htaSuKjvKfZvdfnoh2Bwk2SM5C0xVT9x6m4L1GEK6g=
 github.com/forkcloser/go-xhttp v0.0.0-20261206183941-9eb57732f38e/go.mod h1:TuaObrsXR3ogHa9byHxF2XA4xdrbRklDkgyVCSm7kQ0=
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
