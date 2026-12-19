@@ -1,0 +1,10 @@
+description: "A Model Context Protocol server for the Cronometer nutrition tracker: one person's diary, foods, recipes, exercises, biometrics, nutrient totals, targets and fasts"
+topics:
+  - claude
+  - cronometer
+  - go
+  - golang
+  - mcp
+  - mcp-server
+  - model-context-protocol
+  - nutrition
