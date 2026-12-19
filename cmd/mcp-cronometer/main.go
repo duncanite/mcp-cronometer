@@ -23,10 +23,10 @@ import (
 	"time"
 	_ "time/tzdata" // the account's time zone is read by name, where there may be no zone database
 
-	"github.com/forkcloser/go-telemetry"
-	"github.com/forkcloser/go-xhttp"
-	"github.com/forkcloser/go-xhttp/retry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.farcloser.world/telemetry"
+	"go.farcloser.world/xhttp"
+	"go.farcloser.world/xhttp/retry"
 
 	"github.com/duncanite/mcp-cronometer/cronometer"
 	"github.com/duncanite/mcp-cronometer/internal/tools"

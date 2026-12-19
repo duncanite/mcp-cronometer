@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forkcloser/go-xhttp/retry"
+	"go.farcloser.world/xhttp/retry"
 
 	"github.com/duncanite/mcp-cronometer/cronometer"
 	"github.com/duncanite/mcp-cronometer/cronometer/cronometertest"
