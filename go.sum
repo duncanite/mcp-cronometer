@@ -1,7 +1,3 @@
-github.com/forkcloser/go-telemetry v0.0.0-20261217070455-32b8941215ed h1:7R2jPSc7tR6ykssA+8xxKPA+S3sp27ghthEXMFxbOwE=
-github.com/forkcloser/go-telemetry v0.0.0-20261217070455-32b8941215ed/go.mod h1:DRAU6hAKt7j2Un5wxvkHSgprM8tKKjGMgy6xvrO8MLs=
-github.com/forkcloser/go-xhttp v0.0.0-20261217075116-7906ac4762f8 h1:T7tczZei5I5506RZYeUw8UsMpj0KDYIfq3GfFHVJ2Ig=
-github.com/forkcloser/go-xhttp v0.0.0-20261217075116-7906ac4762f8/go.mod h1:TuaObrsXR3ogHa9byHxF2XA4xdrbRklDkgyVCSm7kQ0=
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
 github.com/golang-jwt/jwt/v5 v5.3.1/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
@@ -18,6 +14,10 @@ github.com/segmentio/encoding v0.5.4 h1:OW1VRern8Nw6ITAtwSZ7Idrl3MXCFwXHPgqESYfv
 github.com/segmentio/encoding v0.5.4/go.mod h1:HS1ZKa3kSN32ZHVZ7ZLPLXWvOVIiZtyJnO1gPH1sKt0=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
+go.farcloser.world/telemetry v0.0.0-20261219043653-72d22cb08588 h1:HK3G7X2sbqAbNgA6PYlTEul3z6nUgsciQCiTM5/B4nw=
+go.farcloser.world/telemetry v0.0.0-20261219043653-72d22cb08588/go.mod h1:rO2VvBCRn0tAwgm9ZXQYTMXOz06le8TCONoEbE2y+yo=
+go.farcloser.world/xhttp v0.0.0-20261219164428-c62114d280db h1:AC2xYkyQyqy76Ohjh1IWb8ZCGTBHJNbC71oGjhhRzqU=
+go.farcloser.world/xhttp v0.0.0-20261219164428-c62114d280db/go.mod h1:b0IIgQsL8bq0nyHIsTdBggt1Zfie4cf700XwB2/lcDk=
 golang.org/x/oauth2 v0.35.0 h1:Mv2mzuHuZuY2+bkyWXIHMfhNdJAdwW3FuWeCPYN5GVQ=
 golang.org/x/oauth2 v0.35.0/go.mod h1:lzm5WQJQwKZ3nwavOZ3IS5Aulzxi68dUSgRHujetwEA=
 golang.org/x/sync v0.20.0 h1:e0PTpb7pjO8GAtTs2dQ6jYa5BWYlMuX047Dco/pItO4=

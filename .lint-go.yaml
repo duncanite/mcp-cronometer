@@ -92,9 +92,9 @@ golangci:
         rules:
           main:
             allow:
-              - github.com/forkcloser/go-telemetry
-              - github.com/forkcloser/go-xhttp
               - github.com/modelcontextprotocol/go-sdk
+              - go.farcloser.world/telemetry
+              - go.farcloser.world/xhttp
       wrapcheck:
         ignore-package-globs:
           - github.com/duncanite/mcp-cronometer/*
