@@ -4,13 +4,13 @@ go 1.27.0
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	go.farcloser.world/telemetry v0.0.0-20261219205701-41ed388d2f09
-	go.farcloser.world/xhttp v0.0.0-20261218041929-46c6df851399
+	go.farcloser.world/telemetry v0.0.0-20261220005657-246b4bc07a74
+	go.farcloser.world/xhttp v0.0.0-20261220000427-34da558d8f3a
 )
 
 require (
 	github.com/google/jsonschema-go v0.4.3 // indirect
-	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
