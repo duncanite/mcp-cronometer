@@ -14,8 +14,8 @@ github.com/segmentio/encoding v0.5.4 h1:OW1VRern8Nw6ITAtwSZ7Idrl3MXCFwXHPgqESYfv
 github.com/segmentio/encoding v0.5.4/go.mod h1:HS1ZKa3kSN32ZHVZ7ZLPLXWvOVIiZtyJnO1gPH1sKt0=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
-go.farcloser.world/telemetry v0.0.0-20261220005657-246b4bc07a74 h1:yEoeAjlDKmMmbPxH987iGvNrRFCsk7DcG0Pu6crmWPU=
-go.farcloser.world/telemetry v0.0.0-20261220005657-246b4bc07a74/go.mod h1:qS9rFnwSuRlc8Et7hD15pKtDL+UsncIGFSxx+Yr6jKc=
+go.farcloser.world/telemetry v0.0.0-20261221052804-b0bc3f1bee6f h1:6QAwi2OfvH4EhbAhJvfgJ8eNnL9mlp5z5uZYg+lUMgc=
+go.farcloser.world/telemetry v0.0.0-20261221052804-b0bc3f1bee6f/go.mod h1:lqX5lHVCsLbNNwfEZgCK/Wrmi0dETV66Lz11+MTLxBU=
 go.farcloser.world/xhttp v0.0.0-20261221060525-3d2f213b33b1 h1:QczHpdypQU17TRt2B5ObV7A67P1PcgRRu7UD4rp+wZY=
 go.farcloser.world/xhttp v0.0.0-20261221060525-3d2f213b33b1/go.mod h1:b0IIgQsL8bq0nyHIsTdBggt1Zfie4cf700XwB2/lcDk=
 golang.org/x/oauth2 v0.35.0 h1:Mv2mzuHuZuY2+bkyWXIHMfhNdJAdwW3FuWeCPYN5GVQ=
