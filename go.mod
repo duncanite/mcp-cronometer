@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	go.farcloser.world/telemetry v0.0.0-20261221052804-b0bc3f1bee6f
-	go.farcloser.world/xhttp v0.0.0-20261221060525-3d2f213b33b1
+	go.farcloser.world/xhttp v0.0.0-20261221080336-547789c1fdb5
 )
 
 require (
