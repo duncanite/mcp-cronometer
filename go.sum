@@ -16,8 +16,8 @@ github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zI
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
 go.farcloser.world/telemetry v0.0.0-20261220005657-246b4bc07a74 h1:yEoeAjlDKmMmbPxH987iGvNrRFCsk7DcG0Pu6crmWPU=
 go.farcloser.world/telemetry v0.0.0-20261220005657-246b4bc07a74/go.mod h1:qS9rFnwSuRlc8Et7hD15pKtDL+UsncIGFSxx+Yr6jKc=
-go.farcloser.world/xhttp v0.0.0-20261220000427-34da558d8f3a h1:ZkVHgoj2FlO2yuMSg1CvN/pa9bVQRw75NA+xOdxSUmU=
-go.farcloser.world/xhttp v0.0.0-20261220000427-34da558d8f3a/go.mod h1:b0IIgQsL8bq0nyHIsTdBggt1Zfie4cf700XwB2/lcDk=
+go.farcloser.world/xhttp v0.0.0-20261220224327-a73a20089c1a h1:J02PMML4ZioC9rpQOQnGFspmudkjFXBnt/qiQ/JFL+0=
+go.farcloser.world/xhttp v0.0.0-20261220224327-a73a20089c1a/go.mod h1:b0IIgQsL8bq0nyHIsTdBggt1Zfie4cf700XwB2/lcDk=
 golang.org/x/oauth2 v0.35.0 h1:Mv2mzuHuZuY2+bkyWXIHMfhNdJAdwW3FuWeCPYN5GVQ=
 golang.org/x/oauth2 v0.35.0/go.mod h1:lzm5WQJQwKZ3nwavOZ3IS5Aulzxi68dUSgRHujetwEA=
 golang.org/x/sync v0.20.0 h1:e0PTpb7pjO8GAtTs2dQ6jYa5BWYlMuX047Dco/pItO4=
